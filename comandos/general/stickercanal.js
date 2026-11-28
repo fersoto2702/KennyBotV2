@@ -77,11 +77,32 @@ async function groupDisplayName(sock, chat) {
     }
 }
 
-function channelName(value, fallback) {
-    const text = typeof value === 'string'
-        ? value
-        : value?.text || value?.name || value?.title || ''
-    return String(text || fallback).trim()
+function channelName(metadata, fallback = 'Canal de WhatsApp') {
+    const candidates = [
+        metadata?.thread_metadata?.name?.text,
+        metadata?.threadMetadata?.name?.text,
+        metadata?.result?.thread_metadata?.name?.text,
+        metadata?.result?.threadMetadata?.name?.text,
+        metadata?.name?.text,
+        metadata?.result?.name?.text,
+        metadata?.name,
+        metadata?.result?.name
+    ]
+
+    for (const value of candidates) {
+        if (typeof value !== 'string') continue
+
+        const name = value.trim()
+
+        if (
+            name &&
+            !name.endsWith('@newsletter')
+        ) {
+            return name
+        }
+    }
+
+    return fallback
 }
 
 function senderId(msg) {
@@ -159,26 +180,55 @@ async function updateStatus(sock, chat, key, text) {
 
 async function resolveChannel(sock, code) {
     const metadata = await sock.newsletterMetadata('invite', code)
-    const jid = String(metadata?.id || metadata?.result?.id || '')
+
+    const jid = String(
+        metadata?.id ||
+        metadata?.result?.id ||
+        ''
+    )
 
     if (!jid.endsWith('@newsletter')) {
-        throw new Error('WhatsApp no devolvió un identificador válido del canal.')
+        throw new Error(
+            'WhatsApp no devolvió un identificador válido del canal.'
+        )
     }
 
     let role = viewerRole(metadata)
-    let name = channelName(metadata?.name || metadata?.result?.name, jid)
+    let name = channelName(metadata, '')
 
-    if (!role) {
+    // Consultar el canal por JID si falta el nombre o el rol.
+    if (!name || !role) {
         try {
             const byJid = await sock.newsletterMetadata('jid', jid)
-            role = viewerRole(byJid)
-            name = channelName(byJid?.name || byJid?.result?.name, name)
+
+            role = role || viewerRole(byJid)
+
+            const resolvedName = channelName(byJid, '')
+
+            if (resolvedName) {
+                name = resolvedName
+            }
         } catch (error) {
-            console.warn('[stickercanal] La consulta por JID no devolvió el rol:', error.message)
+            console.warn(
+                '[stickercanal] Consulta por JID:',
+                error.message
+            )
         }
     }
 
-    return { jid, role, name }
+    if (!name) {
+        console.warn(
+            `[stickercanal] WhatsApp no devolvió el nombre del canal ${jid}`
+        )
+
+        name = 'Canal de WhatsApp'
+    }
+
+    return {
+        jid,
+        role,
+        name
+    }
 }
 
 async function downloadStickerForTest(payload) {
