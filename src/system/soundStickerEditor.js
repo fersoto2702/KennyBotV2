@@ -1,5 +1,3 @@
-'use strict'
-
 const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const os = require('node:os')
@@ -21,37 +19,70 @@ const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg'
 
 let server
 
-function run(exe, args, timeout = 90000) {
+function run(exe, args, timeout = 180000) {
     return new Promise((resolve, reject) => {
-        const child = spawn(exe, args, {
-            windowsHide: true,
-            stdio: ['ignore', 'ignore', 'pipe']
-        })
+        let settled = false
+        let timedOut = false
+        let stderr = ''
+        let timer
+        let hardKillTimer
+        let child
 
-        let error = ''
+        const finish = (error) => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            clearTimeout(hardKillTimer)
+            if (error) reject(error)
+            else resolve()
+        }
 
-        const timer = setTimeout(() => child.kill(), timeout)
+        try {
+            child = spawn(exe, args, {
+                windowsHide: true,
+                stdio: ['ignore', 'ignore', 'pipe']
+            })
+        } catch (error) {
+            return finish(new Error(`FFmpeg no pudo iniciarse: ${error.message}`))
+        }
 
         child.stderr.on('data', chunk => {
-            error += String(chunk).slice(-1000)
+            stderr = (stderr + String(chunk)).slice(-6000)
         })
 
-        child.on('error', err => {
-            clearTimeout(timer)
-            reject(err)
+        child.on('error', error => {
+            finish(new Error(`FFmpeg no pudo ejecutarse: ${error.message}`))
         })
 
-        child.on('close', code => {
-            clearTimeout(timer)
-
-            if (code === 0) {
-                resolve()
-            } else {
-                reject(new Error(
-                    `FFmpeg: ${error.slice(-500) || 'no terminó correctamente'}`
+        child.on('close', (code, signal) => {
+            if (timedOut) {
+                return finish(new Error(
+                    `FFmpeg: se agotó el tiempo de preparación de la vista previa (${Math.round(timeout / 1000)} s). ` +
+                    'Prueba un video más corto o con menos resolución. ' +
+                    stderr.slice(-800)
                 ))
             }
+            if (code === 0) return finish()
+            const detail = stderr.trim().slice(-1500) || 'FFmpeg finalizó sin detalles en stderr.'
+            finish(new Error(`FFmpeg terminó con código ${code}, señal ${signal || 'ninguna'}: ${detail}`))
         })
+
+        timer = setTimeout(() => {
+            timedOut = true
+            console.error('[StickerEditor][FFmpeg] Tiempo agotado', {
+                timeoutMs: timeout,
+                ejecutable: exe,
+                stderr: stderr.slice(-1500)
+            })
+            child.kill()
+            // Evita mantener la promesa indefinidamente si el proceso no cierra.
+            hardKillTimer = setTimeout(() => {
+                child.kill('SIGKILL')
+                finish(new Error(`FFmpeg excedió ${Math.round(timeout / 1000)} segundos y no cerró.`))
+            }, 5000)
+            hardKillTimer.unref?.()
+        }, timeout)
+        timer.unref?.()
     })
 }
 
@@ -402,6 +433,15 @@ async function launch({ sock, msg, from, chosen }) {
 
         const preview = path.join(dir, 'preview.mp4')
 
+        // Los stickers animados no necesitan una vista previa de 120 segundos.
+        // Reducir su duración evita convertir decenas de repeticiones de un WebP.
+        const previewSeconds = chosen.type === 'sticker' ? 15 : 120
+        console.log('[StickerEditor] Generando vista previa:', {
+            tipo: chosen.type,
+            duracionMaxima: previewSeconds,
+            origen: source
+        })
+
         await run(FFMPEG, [
             '-hide_banner',
             '-loglevel', 'error',
@@ -409,19 +449,22 @@ async function launch({ sock, msg, from, chosen }) {
             '-i', source,
             '-map', '0:v:0',
             '-map', '0:a:0?',
-            '-t', '120',
+            '-t', String(previewSeconds),
+            // Solo la vista previa se reduce; el archivo original permanece intacto.
+            '-vf', 'fps=15,scale=640:640:force_original_aspect_ratio=decrease:flags=fast_bilinear,format=yuv420p',
             '-c:v', 'libx264',
-            '-preset', 'veryfast',
+            '-preset', 'ultrafast',
+            '-crf', '30',
             '-pix_fmt', 'yuv420p',
             '-movflags', '+faststart',
             '-c:a', 'aac',
             '-b:a', '80k',
             preview
-        ])
+        ], 180000)
 
         const probe = await core.readProbe(source)
         const duration = Math.min(
-            120,
+            previewSeconds,
             core.durationOf(probe) || core.durationOf(await core.readProbe(preview))
         )
 
@@ -460,6 +503,7 @@ async function launch({ sock, msg, from, chosen }) {
 
         return true
     } catch (error) {
+        console.error('[StickerEditor] No se pudo preparar la vista previa:', error)
         await fsp.rm(dir, {
             recursive: true,
             force: true
