@@ -1,0 +1,35 @@
+KENNYBOT V2 — PARCHE EXPERIMENTAL DE RE-SUBIDA DE STICKERS CON AUDIO
+
+PROBLEMA OBSERVADO
+El sticker aparece en el canal, pero otros suscriptores reciben «No se pudo descargar».
+El comando original reutilizaba el directPath y mediaKey cifrados del grupo de origen.
+
+QUE CAMBIA
+- Descarga el sticker WebP y su audio OGG con las claves del mensaje original.
+- Sube AMBOS archivos de nuevo con jid del canal, usando la ruta newsletter de Baileys.
+- Inserta los metadatos del audio subido en el sticker sonoro (campo experimental).
+- Mantiene el comando .stickercanal, permisos públicos, nombre del canal y el cooldown.
+- No cambia los archivos de node_modules ni el handler ni el index.js.
+
+INSTALACION EN POWERSHELL
+1. Apaga el bot.
+2. Extrae este ZIP en la carpeta parche-reupload dentro de C:\Users\Ferna\KennyBotV2
+3. Desde C:\Users\Ferna\KennyBotV2 ejecuta:
+   powershell -ExecutionPolicy Bypass -File ".\parche-reupload\instalar_parche_stickercanal.ps1" -ProjectRoot .
+4. Reinicia KennyBot.
+5. Responde a un sticker sonoro NUEVO en el grupo y usa .stickercanal ENLACE.
+6. Pide a una persona distinta que abra el canal e intente descargarlo y escuchar el audio.
+
+IMPORTANTE
+- ES EXPERIMENTAL: la sintaxis se verificó, pero no puede confirmarse la descarga de otros teléfonos desde aquí.
+- El script crea una copia .backup-FECHA y revierte si falla la verificación de sintaxis.
+- No borra publicaciones anteriores del canal. Los stickers viejos no se reparan retroactivamente.
+- Si el servidor rechaza el audio de newsletter o el sticker original ya expiró, mostrará error: envía los mensajes de CMD para seguir investigando.
+- No ejecutes npm install ni actualices Baileys por ahora; conserva el parche de rutas newsletter y el mediatype.
+
+REVERTIR
+Apaga el bot y copia el contenido del respaldo .backup-FECHA encima de src\system\soundStickerCore.js
+
+ARCHIVOS
+- instalar_parche_stickercanal.ps1: instalación y respaldo automáticos
+- relayExistingSoundSticker_nueva.txt: nueva función, para inspección manual
