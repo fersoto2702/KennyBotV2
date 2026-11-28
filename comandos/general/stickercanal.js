@@ -1,5 +1,4 @@
 const core = require('../../src/system/soundStickerCore')
-const settings = require('../../src/config/settings')
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys')
 
 const COOLDOWN_MS = 15000
@@ -67,23 +66,22 @@ function viewerRole(metadata) {
     return String(raw).trim().toUpperCase()
 }
 
-function isOwner(msg) {
-    if (msg?.key?.fromMe) return true
+async function groupDisplayName(sock, chat) {
+    if (!String(chat || '').endsWith('@g.us')) return null
+    try {
+        const metadata = await sock.groupMetadata(chat)
+        return String(metadata?.subject || metadata?.name || '').trim() || null
+    } catch (error) {
+        console.warn('[stickercanal] No se pudo consultar el nombre del grupo:', error.message)
+        return null
+    }
+}
 
-    const sender = String(
-        msg?.key?.participant ||
-        msg?.key?.participantAlt ||
-        msg?.participant ||
-        msg?.key?.remoteJid ||
-        ''
-    ).split('@')[0].split(':')[0].replace(/\D/g, '')
-
-    const owners = [settings.ownerNumber]
-        .flat(Infinity)
-        .map(value => String(value || '').replace(/\D/g, ''))
-        .filter(Boolean)
-
-    return Boolean(sender && owners.includes(sender))
+function channelName(value, fallback) {
+    const text = typeof value === 'string'
+        ? value
+        : value?.text || value?.name || value?.title || ''
+    return String(text || fallback).trim()
 }
 
 function senderId(msg) {
@@ -139,6 +137,7 @@ function instructions() {
         'Responde a una imagen y escribe:',
         '*.stickercanal https://whatsapp.com/channel/CODIGO pruebaimagen*',
         'Solo se aceptan enlaces completos HTTPS de canales.',
+        'Cualquier persona puede usar este comando.',
         'La sesión conectada debe tener permisos para publicar.',
         'Los stickers con sonido en canales son experimentales.'
     ].join('\n')
@@ -167,13 +166,13 @@ async function resolveChannel(sock, code) {
     }
 
     let role = viewerRole(metadata)
-    let name = metadata?.name || metadata?.result?.name || jid
+    let name = channelName(metadata?.name || metadata?.result?.name, jid)
 
     if (!role) {
         try {
             const byJid = await sock.newsletterMetadata('jid', jid)
             role = viewerRole(byJid)
-            name = byJid?.name || byJid?.result?.name || name
+            name = channelName(byJid?.name || byJid?.result?.name, name)
         } catch (error) {
             console.warn('[stickercanal] La consulta por JID no devolvió el rol:', error.message)
         }
@@ -231,10 +230,6 @@ async function downloadImageForTest(payload) {
 async function execute({ sock, msg, from, args = [] }) {
     const chat = from || msg?.key?.remoteJid
 
-    if (!isOwner(msg)) {
-        return reply(sock, chat, msg, '🔒 Este comando es exclusivo del propietario de KennyBot.')
-    }
-
     const code = channelCode(args[0])
     const diagnostic = args.length === 2 && String(args[1]).toLowerCase() === 'prueba'
     const stickerTest = args.length === 2 && String(args[1]).toLowerCase() === 'pruebasticker'
@@ -258,7 +253,7 @@ async function execute({ sock, msg, from, args = [] }) {
         return reply(sock, chat, msg, '❌ Para pruebasticker responde a un sticker (normal o sonoro), no a un video.')
     }
 
-    const id = senderId(msg)
+    const id = `${sock.botProfileId || 'main'}|${senderId(msg)}|${chat}`
     const waitMs = remainingCooldown(id)
     if (waitMs) {
         return reply(sock, chat, msg, `⏳ Espera ${Math.ceil(waitMs / 1000)} segundos antes de volver a publicar.`)
@@ -268,6 +263,8 @@ async function execute({ sock, msg, from, args = [] }) {
         return reply(sock, chat, msg, '❌ Esta versión de Baileys no dispone de newsletterMetadata().')
     }
 
+    const sourceGroup = await groupDisplayName(sock, chat)
+    const sourceLabel = sourceGroup || chat
     const status = await reply(sock, chat, msg, '⏳ Consultando el canal y sus permisos…')
     let channel
 
@@ -299,6 +296,7 @@ async function execute({ sock, msg, from, args = [] }) {
             })
 
             console.log('[stickercanal] Prueba de texto solicitada:', {
+                grupoOrigen: sourceLabel,
                 canal: channel.jid,
                 nombre: channel.name,
                 rol: channel.role || 'NO_DISPONIBLE',
@@ -330,6 +328,7 @@ async function execute({ sock, msg, from, args = [] }) {
                 caption: '🧪 Prueba multimedia KennyBot V2'
             })
             console.log('[stickercanal] Prueba de imagen solicitada:', {
+                grupoOrigen: sourceLabel,
                 canal: channel.jid,
                 bytes: buffer.length,
                 messageId: result?.key?.id || 'NO_DISPONIBLE'
@@ -355,6 +354,7 @@ async function execute({ sock, msg, from, args = [] }) {
             const result = await sock.sendMessage(channel.jid, { sticker: stickerBuffer })
 
             console.log('[stickercanal] Prueba de sticker normal solicitada:', {
+                grupoOrigen: sourceLabel,
                 canal: channel.jid,
                 nombre: channel.name,
                 rol: channel.role || 'NO_DISPONIBLE',
@@ -363,8 +363,8 @@ async function execute({ sock, msg, from, args = [] }) {
             })
 
             return updateStatus(sock, chat, status?.key,
-                `🧪 Envío de sticker normal solicitado para *${channel.name}*.\n` +
-                'ℹ️ Comprueba manualmente si aparece en el canal. Esto no confirma su publicación.')
+                `🧪 Envío de sticker normal solicitado para *${channel.name}*.\n`
+            )
         } catch (error) {
             lastUse.delete(id)
             console.error('[stickercanal] Error de prueba de sticker normal:', error)
@@ -391,11 +391,11 @@ async function execute({ sock, msg, from, args = [] }) {
             await core.relayExistingSoundSticker(sock, channel.jid, chosen.data)
         }
 
-        console.log(`[stickercanal] Envío solicitado: ${channel.name} (${channel.jid})`)
+        console.log(`[stickercanal] Solicitado desde ${sourceLabel} | destino ${channel.name} (${channel.jid}) | remitente ${senderId(msg)}`)
         return updateStatus(
             sock, chat, status?.key,
-            `✅ Envío solicitado al canal *${channel.name}*.\n` +
-            'ℹ️ Comprueba que WhatsApp haya publicado el sticker con sonido.'
+            `✅ Envío solicitado al canal *${channel.name}*.
+`
         )
     } catch (error) {
         lastUse.delete(id)
@@ -408,6 +408,6 @@ module.exports = {
     name: 'stickercanal',
     aliases: ['stcanal'],
     category: 'general',
-    description: 'Publicar stickers con sonido por enlace y probar texto, imagen o sticker en canales',
+    description: 'Comando público para publicar stickers sonoros en canales por enlace',
     execute
 }
