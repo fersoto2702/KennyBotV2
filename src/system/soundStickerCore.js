@@ -57,64 +57,6 @@ const active =
 const attachment =
     new Map()
 
-// Solo guarda la referencia cifrada subida a WhatsApp, no el archivo de audio.
-// Permite reutilizar stickers generados por KennyBot aunque reinicie el proceso.
-const SOUND_CACHE_DIR =
-    process.env.SOUND_STICKER_CACHE_DIR ||
-    path.join(process.cwd(), 'data', 'sound-sticker-cache')
-
-const SOUND_CACHE_MAX_AGE = 30 * 24 * 60 * 60 * 1000
-
-function soundCacheFile(sticker) {
-    if (!sticker?.fileSha256) return null
-
-    const hash = Buffer.from(sticker.fileSha256).toString('hex')
-    if (!/^[a-f0-9]{64}$/.test(hash)) return null
-
-    return path.join(SOUND_CACHE_DIR, `${hash}.json`)
-}
-
-async function cacheStickerAudio(sticker, audio) {
-    const file = soundCacheFile(sticker)
-    if (!file || !audio) return
-
-    const encoded = proto.Message.AudioMessage.encode(audio).finish()
-    await fsp.mkdir(SOUND_CACHE_DIR, { recursive: true, mode: 0o700 })
-
-    const temporary = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`
-    try {
-        await fsp.writeFile(temporary, JSON.stringify({
-            savedAt: Date.now(),
-            audio: Buffer.from(encoded).toString('base64')
-        }), { mode: 0o600 })
-        await fsp.rename(temporary, file)
-    } finally {
-        await fsp.rm(temporary, { force: true }).catch(() => {})
-    }
-}
-
-async function cachedStickerAudio(sticker) {
-    const file = soundCacheFile(sticker)
-    if (!file) return null
-
-    try {
-        const item = JSON.parse(await fsp.readFile(file, 'utf8'))
-        if (!Number.isFinite(item.savedAt) ||
-            Date.now() - item.savedAt > SOUND_CACHE_MAX_AGE ||
-            item.savedAt > Date.now() + 60000) {
-            await fsp.rm(file, { force: true }).catch(() => {})
-            return null
-        }
-        const audio = proto.Message.AudioMessage.decode(Buffer.from(item.audio, 'base64'))
-        return audio?.mediaKey && audio?.fileSha256 ? audio : null
-    } catch (error) {
-        if (error.code !== 'ENOENT') {
-            console.warn('[stickercanal] No se pudo recuperar audio en caché:', error.message)
-        }
-        return null
-    }
-}
-
 const PATCH_FLAG =
     Symbol.for('kennybot.soundSticker.v1')
 
@@ -292,241 +234,232 @@ function attachmentKey(message) {
 
 }
 
-// Baileys puede omitir el campo experimental 26 al decodificar el mensaje.
-// Recuperamos la referencia del audio directamente desde el protobuf recibido.
-// Este parche debe instalarse ANTES de que Baileys decodifique los mensajes.
-function embeddedAudioFromWire(bytes) {
-    if (!bytes?.length) return null
+const REGISTRY_DIR =
+    process.env.SOUND_STICKER_REGISTRY_DIR ||
+    path.join(os.tmpdir(), 'kennybot-sound-registry')
 
-    const buffer = Buffer.from(bytes)
-    let offset = 0
+const REGISTRY_MAX =
+    Math.max(
+        10,
+        Number(process.env.SOUND_STICKER_REGISTRY_MAX) || 300
+    )
 
-    function varint() {
-        let n = 0
-        let shift = 0
-        for (let i = 0; i < 10; i++) {
-            if (offset >= buffer.length) throw new Error('Protobuf incompleto')
-            const byte = buffer[offset++]
-            if (shift < 53) n += (byte & 0x7f) * (2 ** shift)
-            if (!(byte & 0x80)) {
-                if (!Number.isSafeInteger(n)) throw new Error('Varint inválido')
-                return n
+const REGISTRY_TTL_MS =
+    Math.max(
+        60 * 60 * 1000,
+        Number(process.env.SOUND_STICKER_REGISTRY_TTL_MS) || 14 * 24 * 60 * 60 * 1000
+    )
+
+const audioRegistry =
+    new Map()
+
+function registryFile(key, ext) {
+
+    const hash =
+        crypto.createHash('sha1')
+            .update(key)
+            .digest('hex')
+
+    return path.join(REGISTRY_DIR, `${hash}.${ext}`)
+
+}
+
+function loadRegistryFromDisk() {
+
+    try {
+
+        fs.mkdirSync(REGISTRY_DIR, { recursive: true })
+
+        for (const file of fs.readdirSync(REGISTRY_DIR)) {
+
+            if (!file.endsWith('.json')) {
+
+                continue
+
             }
-            shift += 7
+
+            try {
+
+                const meta =
+                    JSON.parse(
+                        fs.readFileSync(path.join(REGISTRY_DIR, file), 'utf8')
+                    )
+
+                if (meta?.key && meta?.createdAt) {
+
+                    audioRegistry.set(meta.key, meta)
+
+                }
+
+            } catch {
+
+                /* entrada corrupta: se ignora */
+
+            }
+
         }
-        throw new Error('Varint demasiado largo')
+
+    } catch {
+
+        /* el registro aún no existe */
+
+    }
+
+}
+
+loadRegistryFromDisk()
+
+function pruneRegistry() {
+
+    const now =
+        Date.now()
+
+    const ordered =
+        [...audioRegistry.entries()]
+            .sort((a, b) => a[1].createdAt - b[1].createdAt)
+
+    for (const [key, meta] of ordered) {
+
+        const expired =
+            now - meta.createdAt > REGISTRY_TTL_MS
+
+        const overflow =
+            audioRegistry.size > REGISTRY_MAX
+
+        if (!expired && !overflow) {
+
+            continue
+
+        }
+
+        audioRegistry.delete(key)
+
+        fsp.rm(registryFile(key, 'bin'), { force: true }).catch(() => {})
+        fsp.rm(registryFile(key, 'json'), { force: true }).catch(() => {})
+
+    }
+
+}
+
+setInterval(pruneRegistry, 60 * 60 * 1000).unref()
+
+async function rememberGeneratedAudio(key, bytes) {
+
+    if (!key) {
+
+        return
+
     }
 
     try {
-        while (offset < buffer.length) {
-            const tag = varint()
-            const field = Math.floor(tag / 8)
-            const wire = tag & 7
-            if (!field) return null
 
-            if (wire === 0) {
-                varint()
-            } else if (wire === 1) {
-                offset += 8
-            } else if (wire === 5) {
-                offset += 4
-            } else if (wire === 2) {
-                const length = varint()
-                if (length < 0 || offset + length > buffer.length) return null
-                if (field === 26 && length > 0 && length < 65536) {
-                    try {
-                        const audio = proto.Message.AudioMessage.decode(
-                            buffer.subarray(offset, offset + length)
-                        )
-                        if (audio?.mediaKey && audio?.fileSha256) return audio
-                    } catch (_) {
-                        // El campo 26 no contiene un AudioMessage reconocible.
-                    }
-                }
-                offset += length
-            } else {
-                return null
-            }
-            if (offset > buffer.length) return null
+        await fsp.mkdir(REGISTRY_DIR, { recursive: true })
+
+        await fsp.writeFile(registryFile(key, 'bin'), bytes)
+
+        const meta = {
+            key,
+            createdAt: Date.now()
         }
-    } catch (_) {
+
+        await fsp.writeFile(
+            registryFile(key, 'json'),
+            JSON.stringify(meta)
+        )
+
+        audioRegistry.set(key, meta)
+
+        pruneRegistry()
+
+    } catch (error) {
+
+        console.error(
+            '[soundStickerCore] No se pudo guardar el audio en el registro:',
+            error.message
+        )
+
+    }
+
+}
+
+async function recallGeneratedAudio(key) {
+
+    if (!key || !audioRegistry.has(key)) {
+
         return null
-    }
-    return null
-}
 
-// Extrae un campo de tipo bytes de un mensaje protobuf sin alterar el esquema
-// de Baileys. Se utiliza para leer el envoltorio 134 que Baileys puede ignorar.
-function protobufBytesField(data, wanted) {
-    const bytes = Buffer.from(data || [])
-    let pos = 0
-
-    function readVarint() {
-        let value = 0
-        let multiplier = 1
-        for (let i = 0; i < 10; i++) {
-            if (pos >= bytes.length) throw new Error('Protobuf truncado')
-            const part = bytes[pos++]
-            if (i < 8) value += (part & 127) * multiplier
-            if ((part & 128) === 0) {
-                if (!Number.isSafeInteger(value)) throw new Error('Varint inválido')
-                return value
-            }
-            multiplier *= 128
-        }
-        throw new Error('Varint demasiado largo')
     }
 
     try {
-        while (pos < bytes.length) {
-            const tag = readVarint()
-            const field = Math.floor(tag / 8)
-            const wire = tag & 7
-            if (!field) return null
-            if (wire === 0) readVarint()
-            else if (wire === 1) pos += 8
-            else if (wire === 5) pos += 4
-            else if (wire === 2) {
-                const size = readVarint()
-                if (!Number.isSafeInteger(size) || size < 0 || pos + size > bytes.length) return null
-                if (field === wanted) return bytes.subarray(pos, pos + size)
-                pos += size
-            } else return null
-            if (pos > bytes.length) return null
-        }
-    } catch (_) { return null }
-    return null
+
+        return await fsp.readFile(registryFile(key, 'bin'))
+
+    } catch {
+
+        audioRegistry.delete(key)
+
+        return null
+
+    }
+
 }
 
-// IMPORTANTE: el sonido usa DOS campos nuevos:
-// Message.134 > Message.1 > Message.26 (sticker) > StickerMessage.26 (audio).
-// Una modificación a StickerMessage.decode por sí sola no permite leer
-// un sticker que llega dentro de Message.134.
 function soundStickerEncoderPatch() {
-    const stickerClass = proto?.Message?.StickerMessage
-    const messageClass = proto?.Message
 
-    if (!stickerClass || !messageClass ||
-        typeof stickerClass.encode !== 'function' ||
-        typeof stickerClass.decode !== 'function' ||
-        typeof messageClass.encode !== 'function' ||
-        typeof messageClass.decode !== 'function') {
-        throw new Error('La versión de Baileys no expone los codecs protobuf necesarios.')
+    const cls =
+        proto?.Message?.StickerMessage
+
+    if (
+        !cls ||
+        typeof cls.encode !== 'function'
+    ) {
+
+        throw new Error(
+            'Baileys no expone StickerMessage.encode'
+        )
+
     }
 
-    if (!stickerClass.encode[PATCH_FLAG]) {
-        const originalStickerEncode = stickerClass.encode
-        function patchedStickerEncode(message, writer) {
-            const output = originalStickerEncode.call(this, message, writer)
-            const key = attachmentKey(message)
-            const audioBytes = key ? attachment.get(key) : null
-            if (audioBytes) {
-                output.uint32((24 << 3) | 0).uint32(0)
-                output.uint32((26 << 3) | 2).bytes(audioBytes)
-            }
-            return output
+    if (cls.encode[PATCH_FLAG]) {
+
+        return
+
+    }
+
+    const original =
+        cls.encode
+
+    function patched(message, writer) {
+
+        const output =
+            original.call(
+                this,
+                message,
+                writer
+            )
+
+        const key =
+            attachmentKey(message)
+
+        const bytes =
+            key ? attachment.get(key) : null
+
+        if (bytes) {
+
+            output
+                .uint32((26 << 3) | 2)
+                .bytes(bytes)
+
         }
-        patchedStickerEncode[PATCH_FLAG] = true
-        stickerClass.encode = patchedStickerEncode
+
+        return output
+
     }
 
-    if (!stickerClass.decode[PATCH_FLAG]) {
-        const originalStickerDecode = stickerClass.decode
-        function patchedStickerDecode(reader, length) {
-            const directBytes = reader && !reader.buf && (Buffer.isBuffer(reader) || reader instanceof Uint8Array)
-                ? Buffer.from(reader) : null
-            const start = reader?.pos ?? 0
-            const result = originalStickerDecode.call(this, reader, length)
-            const end = directBytes ? directBytes.length : (reader?.pos ?? 0)
-            const raw = directBytes || reader?.buf
-            if (raw && end > start && end <= raw.length) {
-                const audio = embeddedAudioFromWire(raw.subarray(start, end))
-                if (audio) {
-                    result.audioMessage = audio
-                    cacheStickerAudio(result, audio).catch(error => {
-                        console.warn('[stickercanal] No se guardó audio entrante:', error.message)
-                    })
-                    console.log('[stickercanal] Audio integrado detectado en sticker entrante')
-                }
-            }
-            return result
-        }
-        patchedStickerDecode[PATCH_FLAG] = true
-        stickerClass.decode = patchedStickerDecode
-    }
+    patched[PATCH_FLAG] = true
 
-    if (!messageClass.decode[PATCH_FLAG]) {
-        const originalMessageDecode = messageClass.decode
-        function patchedMessageDecode(reader, length) {
-            // Guardar la porción exacta antes de que el decoder descarte 134.
-            const directBytes = reader && !reader.buf && (Buffer.isBuffer(reader) || reader instanceof Uint8Array)
-                ? Buffer.from(reader) : null
-            const start = reader?.pos ?? 0
-            const result = originalMessageDecode.call(this, reader, length)
-            const end = directBytes ? directBytes.length : (reader?.pos ?? 0)
-            const raw = directBytes || reader?.buf
-            if (raw && end > start && end <= raw.length) {
-                const outer = protobufBytesField(raw.subarray(start, end), 134)
-                const inner = outer && protobufBytesField(outer, 1)
-                if (inner) {
-                    try {
-                        const nested = messageClass.decode(inner)
-                        if (nested?.stickerMessage) {
-                            // La capa normalizada permite que .stickercanal y
-                            // la detección de mensajes citados lean el sticker.
-                            result.stickerMessage = nested.stickerMessage
-                        }
-                    } catch (error) {
-                        console.warn('[stickercanal] Envoltorio 134 ilegible:', error.message)
-                    }
-                }
-            }
-            return result
-        }
-        patchedMessageDecode[PATCH_FLAG] = true
-        messageClass.decode = patchedMessageDecode
-    }
+    cls.encode = patched
 
-    if (!messageClass.encode[PATCH_FLAG]) {
-        const originalMessageEncode = messageClass.encode
-        function patchedMessageEncode(message, writer) {
-            const sticker = message?.stickerMessage
-            const key = sticker && attachmentKey(sticker)
-            const hasAudio = Boolean(key && attachment.has(key))
-            if (!hasAudio) return originalMessageEncode.call(this, message, writer)
-
-            // No enviamos el sticker como campo 26 del mensaje principal.
-            // El cliente WhatsApp espera Message.134 que envuelve el sticker.
-            const withoutSticker = { ...message }
-            delete withoutSticker.stickerMessage
-            const output = originalMessageEncode.call(this, withoutSticker, writer)
-
-            // Llamar al codec original evita envolver la misma estructura otra vez.
-            // El encoder de StickerMessage sí agrega aquí el audio en el campo 26.
-            const nested = originalMessageEncode.call(this, { stickerMessage: sticker }).finish()
-            const wrapped = Buffer.concat([
-                Buffer.from([0x0a]),
-                encodeVarint(nested.length),
-                Buffer.from(nested)
-            ])
-            output.uint32((134 << 3) | 2).bytes(wrapped)
-            return output
-        }
-        patchedMessageEncode[PATCH_FLAG] = true
-        messageClass.encode = patchedMessageEncode
-    }
-}
-
-function encodeVarint(num) {
-    const out = []
-    let n = num >>> 0
-    do {
-        let byte = n & 127
-        n >>>= 7
-        if (n) byte |= 128
-        out.push(byte)
-    } while (n)
-    return Buffer.from(out)
 }
 
 function friendlyMissingBinary(exe, error) {
@@ -1212,10 +1145,12 @@ async function sendSticker(
 
     if (audio) {
 
-        attachment.set(
-            k,
+        const encodedAudio =
             proto.Message.AudioMessage.encode(audio).finish()
-        )
+
+        attachment.set(k, encodedAudio)
+
+        await rememberGeneratedAudio(k, encodedAudio)
 
     }
 
@@ -1244,12 +1179,6 @@ async function sendSticker(
                 messageId: built.key.id
             }
         )
-
-        if (audio) {
-            await cacheStickerAudio(s, audio).catch(error => {
-                console.warn('[stickeraudio] Sticker enviado, pero no se guardó el audio para reutilizarlo:', error.message)
-            })
-        }
 
     } finally {
 
@@ -1496,6 +1425,11 @@ async function makeAndSend(
             { width, height }
         )
 
+        const bytes =
+            (await fsp.stat(webp)).size
+
+        return { seconds, bytes }
+
     } finally {
 
         active.delete(jid)
@@ -1528,28 +1462,44 @@ function infoText() {
     return [
         '🎬 *KENNYBOT V2 · STICKERAUDIO*',
         '',
+
         '*Modos de sonido:*',
         '🔇 sinsonido — sticker animado sin audio',
+
         '🔊 original — audio incluido en el video',
+
         '🎵 personal — elige un audio, nota de voz o enlace',
         '',
+
         '*Ejemplos:*',
         '.stickeraudio <enlace> — abre el editor visual',
+
         '.stickeraudio rapido <enlace> original — conversión automática',
+
         '.stickeraudio <enlace> sinsonido',
+
         '.stickeraudio <enlace> personal',
+
         '.stickeraudio <enlace> 00:05 original margenes',
         '',
+
         'También puedes responder a un video con .stickeraudio original,',
+
         '.stickeraudio sinsonido o .stickeraudio personal.',
         '',
+
         'Encuadre: cuadrado, recorte o margenes.',
+
         'cuadrado muestra todo, pero deforma si no es 1:1;',
+
         'recorte conserva las proporciones, pero corta bordes;',
+
         'margenes conserva todo sin deformar y agrega relleno.',
         '',
+
         'Para elegir otro audio, envía el archivo o un enlace público',
         'de Instagram/TikTok como siguiente mensaje.',
+        
         'Para cancelar: .stickeraudio cancelar.',
         `Duración máxima: ${MAX_SECONDS} segundos.`
     ].join('\n')
@@ -1773,121 +1723,53 @@ async function consumeAudio(sock, msg, from) {
 }
 
 
-// Publicación con re-subida REAL de los archivos del sticker y del audio.
-// Mantiene la codificación experimental de stickers sonoros (Message.134 / StickerMessage.26).
 async function relayExistingSoundSticker(sock, chat, sticker) {
+
     soundStickerEncoderPatch()
 
-    if (!String(chat).endsWith('@newsletter')) {
+    if (!chat.endsWith('@newsletter')) {
         throw new Error('El destino no es un canal de WhatsApp.')
     }
-    if (typeof sock?.waUploadToServer !== 'function') {
-        throw new Error('El socket no permite subir multimedia a WhatsApp.')
-    }
+
     if (!sticker?.fileSha256 || !sticker?.mediaKey) {
-        throw new Error('El sticker original no contiene las referencias cifradas necesarias.')
+        throw new Error('Baileys no pudo leer los datos del sticker citado.')
     }
 
-    const embeddedAudio =
-        sticker.audioMessage ||
-        sticker.audio ||
-        await cachedStickerAudio(sticker)
-
-    if (!embeddedAudio?.mediaKey || !embeddedAudio?.fileSha256) {
-        throw new Error('No se pudo recuperar el audio original de este sticker.')
-    }
-
-    // Nunca reenviar al canal los enlaces cifrados del grupo: los suscriptores
-    // necesitan referencias NUEVAS, subidas como multimedia de newsletter.
-    const downloadLimited = async (media, type, maxBytes) => {
-        const stream = await downloadContentFromMessage(media, type)
-        const parts = []
-        let length = 0
-        try {
-            for await (const chunk of stream) {
-                const part = Buffer.from(chunk)
-                length += part.length
-                if (length > maxBytes) {
-                    throw new Error(`El ${type} supera el límite de ${Math.ceil(maxBytes / 1048576)} MB.`)
-                }
-                parts.push(part)
-            }
-        } finally {
-            if (typeof stream.destroy === 'function') stream.destroy()
-        }
-        if (!length) throw new Error(`El ${type} original está vacío.`)
-        return Buffer.concat(parts, length)
-    }
-
-    const webp = await downloadLimited(sticker, 'sticker', 15 * 1024 * 1024)
-    if (webp.toString('ascii', 0, 4) !== 'RIFF' ||
-        webp.toString('ascii', 8, 12) !== 'WEBP') {
-        throw new Error('El sticker descargado no es un archivo WebP válido.')
-    }
-
-    const ogg = await downloadLimited(embeddedAudio, 'audio', 15 * 1024 * 1024)
-    if (ogg.toString('ascii', 0, 4) !== 'OggS') {
-        throw new Error('El audio original no es un contenedor OGG válido.')
-    }
-
-    const opts = { jid: chat, upload: sock.waUploadToServer }
-    const preparedSticker = await prepareWAMessageMedia({
-        sticker: webp,
-        mimetype: 'image/webp',
-        isAnimated: Boolean(sticker.isAnimated),
-        width: sticker.width,
-        height: sticker.height
-    }, opts)
-    const preparedAudio = await prepareWAMessageMedia({
-        audio: ogg,
-        mimetype: 'audio/ogg; codecs=opus',
-        seconds: Math.max(1, Number(embeddedAudio.seconds) || 1),
-        ptt: Boolean(embeddedAudio.ptt)
-    }, opts)
-
-    const s = preparedSticker.stickerMessage
-    const a = preparedAudio.audioMessage
-    if (!s?.directPath || !a?.directPath || !s?.fileSha256 || !a?.fileSha256) {
-        throw new Error('WhatsApp no devolvió las rutas de los archivos subidos al canal.')
-    }
-
-    const audioForChannel = proto.Message.AudioMessage.create({
-        url: a.url,
-        directPath: a.directPath,
-        fileSha256: a.fileSha256,
-        fileLength: a.fileLength,
-        mimetype: 'audio/ogg; codecs=opus',
-        seconds: Math.max(1, Number(embeddedAudio.seconds) || 1),
-        ptt: Boolean(embeddedAudio.ptt),
-        waveform: embeddedAudio.waveform || Uint8Array.from(new Array(64).fill(24))
-    })
-
-    // IMPORTANTE: no copiar mediaKey ni fileEncSha256 del grupo.
-    // La ruta newsletter contiene el contenido SIN el cifrado del chat original.
-    const payload = proto.Message.StickerMessage.create({
-        ...s,
-        isAnimated: Boolean(sticker.isAnimated),
-        width: sticker.width || s.width,
-        height: sticker.height || s.height
-    })
+    const payload = proto.Message.StickerMessage.create({ ...sticker })
     const hash = attachmentKey(payload)
-    if (!hash) throw new Error('No se pudo identificar el sticker subido al canal.')
-    attachment.set(hash, proto.Message.AudioMessage.encode(audioForChannel).finish())
+
+    const embeddedAudio = sticker.audioMessage || sticker.audio
+
+    const audioBytes = embeddedAudio?.mediaKey && embeddedAudio?.fileSha256
+        ? proto.Message.AudioMessage.encode(embeddedAudio).finish()
+        : await recallGeneratedAudio(hash)
+
+    if (!audioBytes) {
+        throw new Error(
+            'No encontré el audio de este sticker: ni venía incrustado ni está en el registro de KennyBot. ' +
+            'Responde al video original para que KennyBot lo genere con sonido.'
+        )
+    }
+
+    attachment.set(hash, audioBytes)
 
     try {
-        const who = sock.user?.id
         const built = generateWAMessageFromContent(
             chat,
             { stickerMessage: payload },
-            { userJid: who }
+            { userJid: sock.user?.id }
         )
-        await sock.relayMessage(chat, built.message, { messageId: built.key.id })
-        console.log('[stickercanal] Sticker y audio re-subidos al canal:', {
-            canal: chat,
-            stickerBytes: webp.length,
-            audioBytes: ogg.length,
-            messageId: built.key.id
-        })
+
+        await sock.relayMessage(
+            chat,
+            built.message,
+            { messageId: built.key.id }
+        )
+
+        return {
+            seconds: null,
+            bytes: Number(sticker?.fileLength) || null
+        }
     } finally {
         attachment.delete(hash)
     }
@@ -1921,6 +1803,11 @@ module.exports = {
         parseStart,
         videoFilter,
         normalizeSoundMode,
-        commandOptions
+        commandOptions,
+        attachmentKey,
+        rememberGeneratedAudio,
+        recallGeneratedAudio,
+        pruneRegistry
     }
+
 }
