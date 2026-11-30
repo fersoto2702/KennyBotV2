@@ -345,7 +345,8 @@ async function handler(req, res) {
                         soundMode: mode,
                         fit,
                         startAt,
-                        framing: { zoom, x, y }
+                        framing: { zoom, x, y },
+                        effect: settings.effect === 'bn' ? 'bn' : 'none'
                     }
                 )
 
@@ -451,10 +452,10 @@ async function launch({ sock, msg, from, chosen }) {
             '-map', '0:a:0?',
             '-t', String(previewSeconds),
             // Solo la vista previa se reduce; el archivo original permanece intacto.
-            '-vf', 'fps=15,scale=640:640:force_original_aspect_ratio=decrease:flags=fast_bilinear,format=yuv420p',
+            '-vf', 'fps=24,scale=640:640:force_original_aspect_ratio=decrease:flags=bicubic,format=yuv420p',
             '-c:v', 'libx264',
             '-preset', 'ultrafast',
-            '-crf', '30',
+            '-crf', '24',
             '-pix_fmt', 'yuv420p',
             '-movflags', '+faststart',
             '-c:a', 'aac',

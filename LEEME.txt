@@ -1,0 +1,27 @@
+KENNYBOT V2 — MEJORA DE CALIDAD DE STICKERAUDIO
+
+QUÉ MODIFICA
+- src/system/soundStickerCore.js: solo videoFilter(), makeWebp() y llamada a makeWebp() desde makeAndSend().
+- src/system/soundStickerEditor.js: envía el filtro seleccionado al servidor, vista previa de 24 fps y CRF 24.
+- NO modifica los arreglos de protobuf/audio, stickercanal, re-subida a canales, index.js ni los parches de Baileys.
+- No necesitas editar public/sticker-editor.html; los datos necesarios ya los envía.
+
+INSTALACIÓN
+1. APAGA KennyBot (Ctrl+C).
+2. Copia aplicar_calidad_hd_sticker.js a la raíz de KennyBotV2 (junto a index.js).
+3. Desde PowerShell, ejecuta:
+   node .\aplicar_calidad_hd_sticker.js
+4. Comprueba:
+   node --check .\src\system\soundStickerCore.js
+   node --check .\src\system\soundStickerEditor.js
+5. Inicia KennyBot y genera un sticker nuevo desde la página.
+6. En CMD observa los mensajes [StickerHD] que indican FPS, resolución, peso y ajuste elegido.
+
+EL LÍMITE REAL
+El archivo WebP sigue limitado a 490 KiB en este proyecto. No es posible garantizar 'Super HD', 24 FPS y 10 segundos simultáneamente en todo video. Esta versión prueba 24, 20, 16 y 12 FPS y tamaños de 512 a 320 px, evitando stickers de 4 FPS. Si ninguna combinación entra en el límite, muestra un error en vez de enviar algo muy trabado.
+
+SEGURIDAD
+Crea respaldos .antes-HD-[fecha].bak de ambos archivos antes de escribirlos. Antes de escribir, comprueba que reconozca los puntos de modificación y valida sintaxis. Si ya lo instalaste, no lo aplica por segunda vez.
+
+NOTA
+El video de vista previa sigue siendo un MP4 optimizado para el navegador: NO es el WebP final. Evalúa la fluidez y calidad del sticker enviado a WhatsApp.

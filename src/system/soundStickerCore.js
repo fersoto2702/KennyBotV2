@@ -1070,82 +1070,88 @@ function normalizeSoundMode(value) {
 
 }
 
-function videoFilter(preset, fit, framing = {}) {
-    const prefix = `fps=${preset.fps},`
+// KENNY_HD_ADAPTIVE_V1 — compresión adaptativa, prioriza fluidez y buena imagen.
+// Cada prueba usa los segundos completos del fragmento seleccionado.
+function videoFilter(preset, fit, framing = {}, effect = 'none') {
+    const side = preset.side || 512
+    const fps = preset.fps || 20
+    const pre = 'fps=' + fps + ','
+    const gray = effect === 'bn' ? ',hue=s=0' : ''
+    const finish = ',setsar=1,format=yuva420p' + gray
+
     if (fit === 'manual' || fit === 'recorte') {
         const zoom = Math.min(3, Math.max(1, Number(framing.zoom) || 1))
         const x = Math.min(1, Math.max(0, Number(framing.x) || 0.5))
         const y = Math.min(1, Math.max(0, Number(framing.y) || 0.5))
-        const width = Math.ceil(512 * zoom / 2) * 2
-        return prefix +
-            `scale=${width}:${width}:force_original_aspect_ratio=increase:flags=lanczos,` +
-            `crop=512:512:(iw-512)*${x.toFixed(4)}:(ih-512)*${y.toFixed(4)},` +
-            'setsar=1,format=yuva420p'
+        const width = Math.ceil(side * zoom / 2) * 2
+        return pre +
+            'scale=' + width + ':' + width + ':force_original_aspect_ratio=increase:flags=lanczos,' +
+            'crop=' + side + ':' + side + ':(iw-' + side + ')*' + x.toFixed(4) + ':(ih-' + side + ')*' + y.toFixed(4) +
+            finish
     }
     if (fit === 'completo' || fit === 'margenes') {
-        return prefix +
-            'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,' +
-            'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black,' +
-            'setsar=1,format=yuva420p'
+        return pre +
+            'scale=' + side + ':' + side + ':force_original_aspect_ratio=decrease:flags=lanczos,' +
+            'pad=' + side + ':' + side + ':(ow-iw)/2:(oh-ih)/2:color=black' +
+            finish
     }
-    return prefix + 'scale=512:512:flags=lanczos,setsar=1,format=yuva420p'
+    return pre + 'scale=' + side + ':' + side + ':flags=lanczos' + finish
 }
 
-async function makeWebp(video, out, seconds, startAt = 0, fit = 'cuadrado', framing = {}) {
-
-    const presets = [
-        { fps: 12, q: 60 },
-        { fps: 10, q: 48 },
-        { fps: 8, q: 35 },
-        { fps: 6, q: 25 },
-        { fps: 4, q: 15 }
+async function makeWebp(video, out, seconds, startAt = 0, fit = 'cuadrado', framing = {}, effect = 'none') {
+    // Los candidatos NO descienden a 4 o 6 FPS. Se reduce primero la compresión
+    // y, cuando hace falta, la resolución; 12 FPS es el mínimo aceptado.
+    // No podemos prometer HD real: WhatsApp/WebP imponen un límite de bytes.
+    const candidates = [
+        { fps: 24, side: 512, q: 76 },
+        { fps: 24, side: 512, q: 52 },
+        { fps: 20, side: 512, q: 58 },
+        { fps: 20, side: 448, q: 55 },
+        { fps: 20, side: 384, q: 48 },
+        { fps: 16, side: 448, q: 52 },
+        { fps: 16, side: 384, q: 48 },
+        { fps: 16, side: 320, q: 44 },
+        { fps: 12, side: 384, q: 42 },
+        { fps: 12, side: 320, q: 36 }
     ]
-
-    for (const preset of presets) {
-
-        const filter =
-            videoFilter(preset, fit, framing)
-
+    let smallest = Infinity
+    for (const [index, preset] of candidates.entries()) {
+        const filter = videoFilter(preset, fit, framing, effect)
         await callProgram(
             FFMPEG,
             [
-                '-hide_banner',
-                '-loglevel', 'error',
-                '-y',
-                '-ss', startAt.toFixed(3),
+                '-hide_banner', '-loglevel', 'error', '-y',
+                '-ss', Number(startAt).toFixed(3),
                 '-i', video,
-                '-t', seconds.toFixed(3),
-                '-an',
-                '-map', '0:v:0',
-                '-vf',
-                filter,
+                '-t', Number(seconds).toFixed(3),
+                '-an', '-map', '0:v:0',
+                '-vf', filter,
                 '-c:v', 'libwebp_anim',
+                '-lossless', '0',
+                '-preset', 'picture',
                 '-q:v', String(preset.q),
-                '-compression_level', '4',
+                '-compression_level', '6',
                 '-loop', '0',
                 out
             ],
-            60000
+            90000
         )
-
-        const stats =
-            await fsp.stat(out)
-
-        if (
-            stats.size > 0 &&
-            stats.size <= MAX_OUTPUT
-        ) {
-
+        const stat = await fsp.stat(out)
+        smallest = Math.min(smallest, stat.size)
+        console.log('[StickerHD] Prueba ' + (index + 1) + '/' + candidates.length +
+            ': ' + preset.side + 'px, ' + preset.fps + 'fps, q=' + preset.q +
+            ', ' + Math.round(stat.size / 1024) + ' KiB')
+        if (stat.size > 0 && stat.size <= MAX_OUTPUT) {
+            console.log('[StickerHD] Elegido: ' + preset.side + 'px, ' + preset.fps + 'fps')
             return
-
         }
-
     }
-
     throw new Error(
-        'El video no se pudo comprimir por debajo de 500 KB. Prueba uno más corto o con menos movimiento.'
+        'El fragmento no cabe en ' + Math.round(MAX_OUTPUT / 1024) +
+        ' KiB manteniendo al menos 12 FPS y buena calidad. ' +
+        'El mínimo probado fue ' + Math.round(smallest / 1024) +
+        ' KiB. No se generó un sticker trabado de 4 FPS.'
     )
-
 }
 
 async function makeOgg(source, out, seconds, startAt = 0) {
@@ -1546,12 +1552,10 @@ async function makeAndSend(
         if (requested.type === 'video' || requested.type === 'url' || requested.type === 'local') {
 
             await makeWebp(
-                visual,
-                webp,
-                seconds,
-                startAt,
+                visual, webp, seconds, startAt,
                 options.fit || 'cuadrado',
-                options.framing || {}
+                options.framing || {},
+                options.effect || 'none'
             )
 
         } else {

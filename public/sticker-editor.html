@@ -16,7 +16,7 @@
   content="#08070f"
 >
 
-<title>KennyBot V2 · Editor de Sticker Audio</title>
+<title>KennyBot V2 · Editor de StickerAudio</title>
 
 <style>
 
@@ -649,6 +649,15 @@ p {
 .options.three {
 
   grid-template-columns: repeat( 3, 1fr );
+
+  margin-top: 0;
+
+}
+
+
+.options.two {
+
+  grid-template-columns: repeat( 2, 1fr );
 
   margin-top: 0;
 
@@ -1662,6 +1671,46 @@ input[type="url"] {
 
   </section>
 
+
+  <section>
+
+    <h2>
+
+      <b>4</b>
+
+      Elige un filtro
+
+    </h2>
+
+    <div
+      id="effects"
+      class="options two"
+    >
+
+      <button
+        class="option on"
+        type="button"
+        data-effect="none"
+      >
+        <span>🎨</span>
+        Normal
+      </button>
+
+      <button
+        class="option"
+        type="button"
+        data-effect="bn"
+      >
+        <span>⚫</span>
+        Blanco y negro
+      </button>
+
+    </div>
+
+    <p>El filtro se aplica al sticker final, igual que lo ves en la vista previa.</p>
+
+  </section>
+
 </main>
 
 
@@ -1714,6 +1763,8 @@ const customAudio = new Audio();
 let fit = 'manual';
 
 let sound = 'original';
+
+let effect = 'none';
 
 let x = .5;
 
@@ -1837,7 +1888,11 @@ function display() {
       objectFit:
         fit === 'cuadrado'
           ? 'fill'
-          : 'contain'
+          : 'contain',
+      filter:
+        effect === 'bn'
+          ? 'grayscale(1)'
+          : 'none'
     }
   );
 
@@ -1950,6 +2005,30 @@ $( '#frames' ).onclick = event => {
       : fit === 'completo'
         ? 'Se muestra el video completo, sin recortar.'
         : 'El video se estira para llenar el cuadrado.';
+
+  display();
+
+};
+
+
+$( '#effects' ).onclick = event => {
+
+  const button =
+    event.target.closest( '[data-effect]' );
+
+  if ( !button ) {
+
+    return;
+
+  }
+
+  effect = button.dataset.effect;
+
+  toggle(
+    '[data-effect]',
+    'effect',
+    effect
+  );
 
   display();
 
@@ -2837,7 +2916,8 @@ createButton.onclick = async () => {
         startAt: fragmentStart(),
         zoom,
         x,
-        y
+        y,
+        effect
       } )
     );
 
