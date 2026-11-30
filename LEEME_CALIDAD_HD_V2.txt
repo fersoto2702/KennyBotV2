@@ -1,0 +1,13 @@
+KENNYBOT V2 — Ampliación de compresión adaptativa
+
+1. Detén el bot: Ctrl+C
+2. Copia aplicar_calidad_hd_v2.js a la raíz del proyecto (junto a index.js).
+3. En PowerShell: node .\aplicar_calidad_hd_v2.js
+4. Reinicia con: node index.js
+5. Crea nuevamente un sticker en el editor y consulta los logs [StickerHD].
+
+Solo modifica src/system/soundStickerCore.js si ya estaba instalado KENNY_HD_ADAPTIVE_V1.
+Crea un respaldo automáticamente. Puede reducir la resolución hasta 160 px si es necesario.
+No promete HD real: el límite de 490 KiB puede hacerlo matemáticamente incompatible
+con duración, movimiento, resolución y FPS deseados.
+No modifica la recuperación de audio, los canales ni la página HTML.

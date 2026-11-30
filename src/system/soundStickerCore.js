@@ -1102,6 +1102,8 @@ async function makeWebp(video, out, seconds, startAt = 0, fit = 'cuadrado', fram
     // Los candidatos NO descienden a 4 o 6 FPS. Se reduce primero la compresión
     // y, cuando hace falta, la resolución; 12 FPS es el mínimo aceptado.
     // No podemos prometer HD real: WhatsApp/WebP imponen un límite de bytes.
+    // KENNY_HD_ADAPTIVE_V2: más pruebas, sin llegar a 4/6 FPS.
+    // Las primeras priorizan detalle y fluidez; las últimas pueden perder nitidez.
     const candidates = [
         { fps: 24, side: 512, q: 76 },
         { fps: 24, side: 512, q: 52 },
@@ -1112,7 +1114,16 @@ async function makeWebp(video, out, seconds, startAt = 0, fit = 'cuadrado', fram
         { fps: 16, side: 384, q: 48 },
         { fps: 16, side: 320, q: 44 },
         { fps: 12, side: 384, q: 42 },
-        { fps: 12, side: 320, q: 36 }
+        { fps: 12, side: 320, q: 36 },
+        { fps: 16, side: 320, q: 28 },
+        { fps: 16, side: 288, q: 28 },
+        { fps: 12, side: 320, q: 26 },
+        { fps: 12, side: 288, q: 30 },
+        { fps: 12, side: 256, q: 34 },
+        { fps: 12, side: 256, q: 25 },
+        { fps: 12, side: 224, q: 28 },
+        { fps: 12, side: 192, q: 25 },
+        { fps: 12, side: 160, q: 20 }
     ]
     let smallest = Infinity
     for (const [index, preset] of candidates.entries()) {
@@ -1148,9 +1159,9 @@ async function makeWebp(video, out, seconds, startAt = 0, fit = 'cuadrado', fram
     }
     throw new Error(
         'El fragmento no cabe en ' + Math.round(MAX_OUTPUT / 1024) +
-        ' KiB manteniendo al menos 12 FPS y buena calidad. ' +
+        ' KiB conservando el fragmento completo y al menos 12 FPS. ' +
         'El mínimo probado fue ' + Math.round(smallest / 1024) +
-        ' KiB. No se generó un sticker trabado de 4 FPS.'
+        ' KiB. El archivo no se envió para evitar una animación trabada o una calidad aún menor.'
     )
 }
 
@@ -1987,9 +1998,47 @@ async function relayExistingSoundSticker(sock, chat, sticker) {
         webp.toString('ascii', 8, 12) !== 'WEBP') {
         throw new Error('El sticker recibido no es un WebP válido.')
     }
-    const ogg = await downloadLimited(audio, 'audio', 15 * 1024 * 1024)
+    // KENNYBOT_AUDIO_OGG_NORMALIZER_V1
+    // Los stickers de terceros pueden traer audio en otro contenedor.
+    // Solo se convierte cuando el archivo descargado no es OGG.
+    let ogg = await downloadLimited(audio, 'audio', 15 * 1024 * 1024)
     if (ogg.toString('ascii', 0, 4) !== 'OggS') {
-        throw new Error('El audio recibido no es un OGG válido.')
+        const rawHeader = ogg.subarray(0, 16).toString('hex')
+        const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kennybot-ogg-'))
+        try {
+            const sourceFile = path.join(tempDir, 'received-audio.bin')
+            const oggFile = path.join(tempDir, 'normalized-audio.ogg')
+            await fsp.writeFile(sourceFile, ogg)
+            console.log('[stickercanal] Audio de terceros con otro contenedor; intentando convertir a OGG/Opus', {
+                mimetype: audio.mimetype || 'desconocido',
+                bytes: ogg.length,
+                encabezadoHex: rawHeader
+            })
+            try {
+                await callProgram(FFMPEG, [
+                    '-hide_banner', '-loglevel', 'error', '-y',
+                    '-i', sourceFile,
+                    '-map', '0:a:0', '-vn',
+                    '-c:a', 'libopus', '-b:a', '48k', '-ac', '1', '-ar', '48000',
+                    '-map_metadata', '-1',
+                    '-f', 'ogg', oggFile
+                ], 90000)
+            } catch (error) {
+                throw new Error(
+                    'El audio recibido no se pudo convertir a OGG/Opus. ' +
+                    'Formato declarado: ' + (audio.mimetype || 'desconocido') +
+                    '; encabezado: ' + rawHeader + '. FFmpeg: ' + error.message
+                )
+            }
+            ogg = await fsp.readFile(oggFile)
+            if (!ogg.length || ogg.length > 15 * 1024 * 1024 ||
+                ogg.toString('ascii', 0, 4) !== 'OggS') {
+                throw new Error('La conversión no produjo un OGG válido dentro del límite de 15 MB.')
+            }
+            console.log('[stickercanal] Audio normalizado correctamente', { bytes: ogg.length })
+        } finally {
+            await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {})
+        }
     }
 
     // jid activa la ruta de carga cruda de Baileys para newsletters.
