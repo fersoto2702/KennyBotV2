@@ -1,0 +1,12 @@
+KENNYBOT V2 — Captura de audio de stickers ajenos (experimental)
+
+1. Apaga KennyBot V2.
+2. Copia aplicar_captura_stickers_terceros.js a C:\Users\Ferna\KennyBotV2.
+3. En PowerShell desde esa carpeta: node .\aplicar_captura_stickers_terceros.js
+4. Reinicia el bot.
+5. Pide que envíen de NUEVO un sticker con audio y respóndele con .stickercanal URL.
+6. Comprueba audio y descarga desde una cuenta diferente.
+
+Solo modifica src/system/soundStickerCore.js; crea respaldo y comprueba sintaxis.
+No cambia index.js, Baileys ni stickercanal.js.
+No garantiza compatibilidad con cualquier formato de sticker sonoro; la estructura experimental puede variar.
