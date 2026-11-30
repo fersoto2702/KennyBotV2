@@ -1,0 +1,31 @@
+KENNYBOT V2 — PARCHE EXPERIMENTAL DE RE-SUBIDA MULTIMEDIA PARA CANALES
+
+OBJETIVO
+Evitar reutilizar en newsletters referencias multimedia cifradas de grupos.
+Conserva la recuperación del audio de terceros y cambia únicamente
+relayExistingSoundSticker() en src/system/soundStickerCore.js.
+
+PASOS
+1. Apaga KennyBot V2 (Ctrl+C).
+2. Copia aplicar_reupload_canal_kennybot.js a C:\Users\Ferna\KennyBotV2\
+3. Desde PowerShell, en la carpeta del bot, ejecuta:
+   node .\aplicar_reupload_canal_kennybot.js
+4. El instalador crea una copia automática .backup-... del original.
+5. Ejecuta:
+   node --check .\src\system\soundStickerCore.js
+   node index.js
+6. Pide a alguien que envíe un sticker sonoro NUEVO a un grupo.
+7. Responde con .stickercanal URL_DEL_CANAL
+8. Comprueba en OTRO dispositivo si se descarga y reproduce el audio.
+
+REQUISITOS
+- Conservar Baileys rc13 con tus parches de rutas newsletter y mediatype.
+- La función recallIncomingStickerAudio() debe existir en el archivo actual.
+- Las referencias originales del sticker/audio deben permitir descargarse.
+
+NOTAS
+- Este parche es experimental y no garantiza compatibilidad entre clientes.
+- No corrige stickers publicados anteriormente.
+- Si falla la prueba, usa el respaldo generado por el instalador.
+- El éxito de relayMessage NO demuestra que el archivo sea descargable.
+- No publiques un respaldo del registro de audios si contiene metadatos privados.

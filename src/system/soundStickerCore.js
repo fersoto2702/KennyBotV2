@@ -1925,35 +1925,114 @@ async function consumeAudio(sock, msg, from) {
 }
 
 
+// KENNYBOT_REUPLOAD_NEWSLETTER_V2
+// Descarga el contenido cifrado del chat y lo vuelve a subir sin cifrar a las rutas
+// de multimedia de newsletter. No modifica la captura de audio de terceros.
 async function relayExistingSoundSticker(sock, chat, sticker) {
-
     soundStickerEncoderPatch()
 
-    if (!chat.endsWith('@newsletter')) {
+    if (!String(chat || '').endsWith('@newsletter')) {
         throw new Error('El destino no es un canal de WhatsApp.')
     }
-
+    if (typeof sock?.waUploadToServer !== 'function') {
+        throw new Error('El socket no ofrece waUploadToServer().')
+    }
     if (!sticker?.fileSha256 || !sticker?.mediaKey) {
-        throw new Error('Baileys no pudo leer los datos del sticker citado.')
+        throw new Error('El sticker citado no tiene las referencias necesarias para descargarse.')
     }
 
-    const payload = proto.Message.StickerMessage.create({ ...sticker })
-    const hash = attachmentKey(payload)
-
-    const embeddedAudio = sticker.audioMessage || sticker.audio
-
-    const audioBytes = embeddedAudio?.mediaKey && embeddedAudio?.fileSha256
-        ? proto.Message.AudioMessage.encode(embeddedAudio).finish()
-        : await recallIncomingStickerAudio(payload)
-
-    if (!audioBytes) {
-        throw new Error(
-            'No encontré el audio de este sticker: ni venía incrustado ni está en el registro de KennyBot. ' +
-            'Responde al video original para que KennyBot lo genere con sonido.'
-        )
+    // Conservar el sistema actual, ya funcional, de recuperación de audio de terceros.
+    const embedded = sticker.audioMessage || sticker.audio
+    let audio
+    if (embedded?.mediaKey && embedded?.fileSha256) {
+        audio = embedded
+    } else {
+        const saved = await recallIncomingStickerAudio(sticker)
+        if (saved) {
+            try {
+                audio = proto.Message.AudioMessage.decode(saved)
+            } catch (error) {
+                throw new Error('El audio recuperado del registro no es válido: ' + error.message)
+            }
+        }
+    }
+    if (!audio?.mediaKey || !audio?.fileSha256) {
+        throw new Error('No se pudo recuperar la referencia al audio de este sticker.')
     }
 
-    attachment.set(hash, audioBytes)
+    async function downloadLimited(media, type, limit) {
+        const stream = await downloadContentFromMessage(media, type)
+        const pieces = []
+        let length = 0
+        try {
+            for await (const chunk of stream) {
+                const part = Buffer.from(chunk)
+                length += part.length
+                if (length > limit) throw new Error('El archivo ' + type + ' excede el límite de tamaño.')
+                pieces.push(part)
+            }
+        } finally {
+            stream.destroy?.()
+        }
+        if (!length) throw new Error('El archivo ' + type + ' descargado está vacío.')
+        return Buffer.concat(pieces, length)
+    }
+
+    const webp = await downloadLimited(sticker, 'sticker', 15 * 1024 * 1024)
+    if (webp.toString('ascii', 0, 4) !== 'RIFF' ||
+        webp.toString('ascii', 8, 12) !== 'WEBP') {
+        throw new Error('El sticker recibido no es un WebP válido.')
+    }
+    const ogg = await downloadLimited(audio, 'audio', 15 * 1024 * 1024)
+    if (ogg.toString('ascii', 0, 4) !== 'OggS') {
+        throw new Error('El audio recibido no es un OGG válido.')
+    }
+
+    // jid activa la ruta de carga cruda de Baileys para newsletters.
+    // Requiere conservar los parches multimedia de Baileys rc13 ya instalados.
+    const options = { jid: chat, upload: sock.waUploadToServer }
+    const [preparedSticker, preparedAudio] = await Promise.all([
+        prepareWAMessageMedia({
+            sticker: webp,
+            mimetype: 'image/webp',
+            isAnimated: Boolean(sticker.isAnimated),
+            ...(Number(sticker.width) > 0 ? { width: Number(sticker.width) } : {}),
+            ...(Number(sticker.height) > 0 ? { height: Number(sticker.height) } : {})
+        }, options),
+        prepareWAMessageMedia({
+            audio: ogg,
+            mimetype: 'audio/ogg; codecs=opus',
+            seconds: Math.max(1, Number(audio.seconds) || 1),
+            ptt: Boolean(audio.ptt)
+        }, options)
+    ])
+
+    const s = preparedSticker?.stickerMessage
+    const a = preparedAudio?.audioMessage
+    if (!s?.directPath || !s?.fileSha256 || !a?.directPath || !a?.fileSha256) {
+        throw new Error('WhatsApp no devolvió rutas válidas para el sticker y el audio del canal.')
+    }
+
+    // Los ficheros de newsletter se suben sin la clave de cifrado del chat.
+    const audioForChannel = proto.Message.AudioMessage.create({
+        url: a.url,
+        directPath: a.directPath,
+        fileSha256: a.fileSha256,
+        fileLength: a.fileLength,
+        mimetype: 'audio/ogg; codecs=opus',
+        seconds: Math.max(1, Number(audio.seconds) || 1),
+        ptt: Boolean(audio.ptt),
+        waveform: audio.waveform || Uint8Array.from(new Array(64).fill(24))
+    })
+    const payload = proto.Message.StickerMessage.create({
+        ...s,
+        isAnimated: Boolean(sticker.isAnimated),
+        width: Number(sticker.width) || s.width,
+        height: Number(sticker.height) || s.height
+    })
+    const key = attachmentKey(payload)
+    if (!key) throw new Error('No se pudo asociar el audio al sticker subido.')
+    attachment.set(key, proto.Message.AudioMessage.encode(audioForChannel).finish())
 
     try {
         const built = generateWAMessageFromContent(
@@ -1961,19 +2040,16 @@ async function relayExistingSoundSticker(sock, chat, sticker) {
             { stickerMessage: payload },
             { userJid: sock.user?.id }
         )
-
-        await sock.relayMessage(
-            chat,
-            built.message,
-            { messageId: built.key.id }
-        )
-
-        return {
-            seconds: null,
-            bytes: Number(sticker?.fileLength) || null
-        }
+        await sock.relayMessage(chat, built.message, { messageId: built.key.id })
+        console.log('[stickercanal] Re-subida multimedia solicitada', {
+            canal: chat,
+            stickerBytes: webp.length,
+            audioBytes: ogg.length,
+            messageId: built.key.id
+        })
+        return { seconds: Number(audio.seconds) || null, bytes: webp.length }
     } finally {
-        attachment.delete(hash)
+        attachment.delete(key)
     }
 }
 
