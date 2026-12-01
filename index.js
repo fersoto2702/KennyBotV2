@@ -562,6 +562,10 @@ async function startBot(profileId) {
             throw new Error(`El perfil ${profileId} no tiene authFolder`);
         }
         const { state, saveCreds } = await useMultiFileAuthState(authFolder);
+        // Diagnostico QR: nunca mostrar claves, tokens ni el contenido del QR.
+        console.log('[QR-DIAG] Perfil:', profileId);
+        console.log('[QR-DIAG] Carpeta de sesion:', authFolder);
+        console.log('[QR-DIAG] Sesion registrada:', Boolean(state.creds?.registered));
         const { version } = await fetchLatestBaileysVersion();
         logger.info(`${profile.name} | Usando WA v${version.join('.')}`);
         let sock = makeWASocket({
@@ -622,6 +626,14 @@ async function startBot(profileId) {
         sock.ev.on('connection.update', async (update) => {
             try {
                 const { connection, lastDisconnect, qr } = update;
+                // Registrar cambios de estado sin exponer datos de vinculacion.
+                console.log('[QR-DIAG] Estado:', {
+                    perfil: profileId,
+                    connection: connection || '(sin cambio)',
+                    qrRecibido: Boolean(qr),
+                    codigoError: lastDisconnect?.error?.output?.statusCode ?? null,
+                    mensajeError: lastDisconnect?.error?.message || null
+                });
                 if (qr &&
                     !usePairingCode) {
                     console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━');

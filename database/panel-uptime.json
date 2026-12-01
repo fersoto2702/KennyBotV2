@@ -1,6 +1,6 @@
 {
   "firstSeen": 1795230271605,
-  "lastBeat": 1796078713035,
+  "lastBeat": 1796086905307,
   "outages": [
     {
       "from": 1795329627894,
@@ -46,6 +46,21 @@
       "from": 1795992701254,
       "to": 1795993869393,
       "kind": "reinicio"
+    },
+    {
+      "from": 1796084136899,
+      "to": 1796084166920,
+      "kind": "desconexión"
+    },
+    {
+      "from": 1796084256962,
+      "to": 1796084301996,
+      "kind": "desconexión"
+    },
+    {
+      "from": 1796084377068,
+      "to": null,
+      "kind": "desconexión"
     }
   ],
   "drops": [
@@ -228,6 +243,48 @@
       "name": "main",
       "from": 1796072249599,
       "to": 1796072264600
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796083041297,
+      "to": 1796083056311
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796084076861,
+      "to": 1796084091872
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796084121886,
+      "to": 1796084166920
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796084136899,
+      "to": 1796084301996
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796084256962,
+      "to": 1796084332037
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796084347050,
+      "to": null
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796084377068,
+      "to": null
     }
   ]
 }
