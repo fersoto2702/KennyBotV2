@@ -5,7 +5,7 @@ try {
 }
 catch { }
 
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion } = require('@whiskeysockets/baileys');
 
 const P = require('pino');
 
@@ -566,8 +566,31 @@ async function startBot(profileId) {
         console.log('[QR-DIAG] Perfil:', profileId);
         console.log('[QR-DIAG] Carpeta de sesion:', authFolder);
         console.log('[QR-DIAG] Sesion registrada:', Boolean(state.creds?.registered));
-        const { version } = await fetchLatestBaileysVersion();
-        logger.info(`${profile.name} | Usando WA v${version.join('.')}`);
+        // Diagnostico QR/405: priorizar la revision publicada por WhatsApp Web.
+        // La alternativa mantiene compatibilidad si la consulta directa falla.
+        let version;
+        try {
+            if (typeof fetchLatestWaWebVersion !== 'function') {
+                throw new Error('fetchLatestWaWebVersion no esta disponible en esta version de Baileys');
+            }
+            const direct = await fetchLatestWaWebVersion();
+            if (direct.error || !direct.isLatest ||
+                !Array.isArray(direct.version) ||
+                direct.version.length !== 3 ||
+                !direct.version.every(Number.isInteger)) {
+                throw new Error(`Respuesta no confirmada de WA Web: ${direct.error?.message || 'version invalida/no actual'}`);
+            }
+            version = direct.version;
+            logger.info(`${profile.name} | WA Web directo v${version.join('.')}`);
+        } catch (error) {
+            logger.warn(`${profile.name} | Consulta directa WA Web fallo: ${error.message}`);
+            const fallback = await fetchLatestBaileysVersion();
+            if (!Array.isArray(fallback.version) || fallback.version.length !== 3) {
+                throw new Error('Baileys devolvio una version de WhatsApp invalida');
+            }
+            version = fallback.version;
+            logger.warn(`${profile.name} | WA Web alternativo v${version.join('.')}`);
+        }
         let sock = makeWASocket({
             auth: state,
             version,

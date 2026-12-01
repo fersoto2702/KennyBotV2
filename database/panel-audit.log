@@ -39,3 +39,5 @@
 {"ts":"2026-12-01T00:56:20.627Z","user":"sistema","role":null,"ip":null,"action":"alert","target":null,"detail":"⚠️ El perfil \"brazil\" lleva más de 60 s desconectado. → telegram:no configurado, whatsapp:no configurado","ok":true}
 {"ts":"2026-12-01T01:00:00.175Z","user":"sistema","role":null,"ip":null,"action":"alert","target":null,"detail":"⚠️ El perfil \"main\" lleva más de 60 s desconectado. → telegram:no configurado, whatsapp:no configurado","ok":true}
 {"ts":"2026-12-01T01:00:00.177Z","user":"sistema","role":null,"ip":null,"action":"alert","target":null,"detail":"⚠️ El perfil \"brazil\" lleva más de 60 s desconectado. → telegram:no configurado, whatsapp:no configurado","ok":true}
+{"ts":"2026-12-01T01:04:23.468Z","user":"sistema","role":null,"ip":null,"action":"alert","target":null,"detail":"⚠️ El perfil \"main\" lleva más de 60 s desconectado. → telegram:no configurado, whatsapp:no configurado","ok":true}
+{"ts":"2026-12-01T01:04:23.471Z","user":"sistema","role":null,"ip":null,"action":"alert","target":null,"detail":"⚠️ El perfil \"brazil\" lleva más de 60 s desconectado. → telegram:no configurado, whatsapp:no configurado","ok":true}
