@@ -1,0 +1,24 @@
+KENNYBOT V2 - Correcciones enfocadas en .stickercanal
+
+1. Haz una copia de respaldo de la carpeta del proyecto.
+2. Copia aplicar_correcciones_stickercanal.js a la RAIZ del proyecto KennyBotV2.
+3. Detén los bots con Ctrl+C.
+4. En PowerShell, dentro de KennyBotV2, ejecuta:
+   node .\aplicar_correcciones_stickercanal.js
+5. Reinicia con node index.js.
+6. Publica un sticker CON audio, preferiblemente de prueba, y comprueba su reproducción desde OTRA cuenta suscrita al canal.
+
+Este parche modifica SOLO src/system/soundStickerCore.js.
+Genera una copia de respaldo .backup_<fecha> y valida sintaxis antes de sustituir.
+Si no coinciden las secciones del archivo, aborta sin tocar nada.
+
+Cambios:
+- Registro de referencias recuperadas y errores legibles si el sonido no es recuperable.
+- FFmpeg recodifica a OGG/Opus mono 48k, y FFprobe comprueba codec_name y duración positiva.
+- Usa duración validada en ambos campos de audio para el canal.
+- Antes de enviar, confirma que el protobuf codificado contiene Message.134 > Message.1 > StickerMessage.26 (AudioMessage).
+- Registra [AUDIO-DIAG], [OPUS-OK], [WIRE-OK].
+
+Límite: la validación local NO demuestra que WhatsApp del receptor reproduzca el sonido; verificar con segunda cuenta. Tampoco puede reconstruir el audio original si el sticker llega sin campos ni entrada previa en el registro.
+
+No cambia index.js, menus, sesiones ni la creación de stickers HD.

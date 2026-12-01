@@ -1956,23 +1956,41 @@ async function relayExistingSoundSticker(sock, chat, sticker) {
         throw new Error('El sticker citado no tiene las referencias necesarias para descargarse.')
     }
 
-    // Conservar el sistema actual, ya funcional, de recuperación de audio de terceros.
+    // Recuperar primero la referencia incrustada y después el registro.
+    // La ausencia de audio recuperable NO puede suplirse inventando mediaKey.
     const embedded = sticker.audioMessage || sticker.audio
-    let audio
-    if (embedded?.mediaKey && embedded?.fileSha256) {
-        audio = embedded
-    } else {
+    let audio = embedded || null
+    let audioOrigin = embedded ? 'incrustado' : 'ninguno'
+    if (!audio?.mediaKey || !audio?.fileSha256) {
         const saved = await recallIncomingStickerAudio(sticker)
         if (saved) {
             try {
-                audio = proto.Message.AudioMessage.decode(saved)
+                const recovered = proto.Message.AudioMessage.decode(saved)
+                if (recovered?.mediaKey && recovered?.fileSha256) {
+                    audio = recovered
+                    audioOrigin = 'registro'
+                }
             } catch (error) {
-                throw new Error('El audio recuperado del registro no es válido: ' + error.message)
+                console.warn('[stickercanal] Registro de audio ilegible:', error.message)
             }
         }
     }
     if (!audio?.mediaKey || !audio?.fileSha256) {
-        throw new Error('No se pudo recuperar la referencia al audio de este sticker.')
+        console.warn('[stickercanal][AUDIO-DIAG]', {
+            perfil: sock.botProfileId || 'desconocido',
+            origen: audioOrigin,
+            stickerSha: Boolean(sticker.fileSha256),
+            stickerDirectPath: Boolean(sticker.directPath),
+            audioIncrustado: Boolean(embedded),
+            audioMediaKey: Boolean(audio?.mediaKey),
+            audioSha: Boolean(audio?.fileSha256),
+            audioDirectPath: Boolean(audio?.directPath)
+        })
+        throw new Error(
+            'Este sticker llegó sin una referencia de audio descargable. ' +
+            'Reenvía el sticker sonoro original al chat del bot y vuelve a responderle con .stickercanal; ' +
+            'si sigue fallando, revisa [AUDIO-DIAG].'
+        )
     }
 
     async function downloadLimited(media, type, limit) {
@@ -1998,47 +2016,85 @@ async function relayExistingSoundSticker(sock, chat, sticker) {
         webp.toString('ascii', 8, 12) !== 'WEBP') {
         throw new Error('El sticker recibido no es un WebP válido.')
     }
-    // KENNYBOT_AUDIO_OGG_NORMALIZER_V1
-    // Los stickers de terceros pueden traer audio en otro contenedor.
-    // Solo se convierte cuando el archivo descargado no es OGG.
-    let ogg = await downloadLimited(audio, 'audio', 15 * 1024 * 1024)
-    if (ogg.toString('ascii', 0, 4) !== 'OggS') {
-        const rawHeader = ogg.subarray(0, 16).toString('hex')
-        const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kennybot-ogg-'))
+    // STICKERCANAL_OPUS_VALIDATOR_V2: normalizar SIEMPRE a OGG/Opus.
+    // Un encabezado OggS no garantiza que el códec sea Opus ni que tenga muestras.
+    const originalAudio = await downloadLimited(audio, 'audio', 15 * 1024 * 1024)
+    const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'kennybot-canal-opus-'))
+    let ogg
+    let realAudioSeconds = Math.max(1, Math.ceil(Number(audio.seconds) || 1))
+    try {
+        const sourceFile = path.join(tempDir, 'audio-original.bin')
+        const opusFile = path.join(tempDir, 'audio-verificado.ogg')
+        await fsp.writeFile(sourceFile, originalAudio)
+
+        // Limita el tiempo máximo y normaliza canales, frecuencia y metadatos.
+        // No publica contenido si el codificador no consigue leer el audio.
         try {
-            const sourceFile = path.join(tempDir, 'received-audio.bin')
-            const oggFile = path.join(tempDir, 'normalized-audio.ogg')
-            await fsp.writeFile(sourceFile, ogg)
-            console.log('[stickercanal] Audio de terceros con otro contenedor; intentando convertir a OGG/Opus', {
-                mimetype: audio.mimetype || 'desconocido',
-                bytes: ogg.length,
-                encabezadoHex: rawHeader
-            })
-            try {
-                await callProgram(FFMPEG, [
-                    '-hide_banner', '-loglevel', 'error', '-y',
-                    '-i', sourceFile,
-                    '-map', '0:a:0', '-vn',
-                    '-c:a', 'libopus', '-b:a', '48k', '-ac', '1', '-ar', '48000',
-                    '-map_metadata', '-1',
-                    '-f', 'ogg', oggFile
-                ], 90000)
-            } catch (error) {
-                throw new Error(
-                    'El audio recibido no se pudo convertir a OGG/Opus. ' +
-                    'Formato declarado: ' + (audio.mimetype || 'desconocido') +
-                    '; encabezado: ' + rawHeader + '. FFmpeg: ' + error.message
-                )
-            }
-            ogg = await fsp.readFile(oggFile)
-            if (!ogg.length || ogg.length > 15 * 1024 * 1024 ||
-                ogg.toString('ascii', 0, 4) !== 'OggS') {
-                throw new Error('La conversión no produjo un OGG válido dentro del límite de 15 MB.')
-            }
-            console.log('[stickercanal] Audio normalizado correctamente', { bytes: ogg.length })
-        } finally {
-            await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {})
+            await callProgram(FFMPEG, [
+                '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
+                '-i', sourceFile, '-map', '0:a:0', '-vn',
+                '-ac', '1', '-ar', '48000',
+                '-c:a', 'libopus', '-b:a', '48k',
+                '-map_metadata', '-1', '-f', 'ogg', opusFile
+            ], 90000)
+        } catch (error) {
+            throw new Error('El audio del sticker no se pudo normalizar a OGG/Opus: ' + error.message)
         }
+
+        ogg = await fsp.readFile(opusFile)
+        if (ogg.length < 100 || ogg.length > 15 * 1024 * 1024 ||
+            ogg.toString('ascii', 0, 4) !== 'OggS') {
+            throw new Error('El archivo OGG/Opus normalizado está vacío o fuera del límite permitido.')
+        }
+
+        // FFprobe comprueba codec_name=opus y duración positiva, no solo cabecera.
+        const probe = await new Promise((resolve, reject) => {
+            const child = spawn(FFPROBE, [
+                '-v', 'error', '-select_streams', 'a:0',
+                '-show_entries', 'stream=codec_name,codec_type,sample_rate:format=duration',
+                '-of', 'json', opusFile
+            ], { windowsHide: true })
+            const chunks = []
+            let stderr = ''
+            let settled = false
+            const timer = setTimeout(() => {
+                if (settled) return
+                settled = true
+                child.kill('SIGKILL')
+                reject(new Error('FFprobe agotó el tiempo de validación'))
+            }, 20000)
+            child.stdout.on('data', chunk => chunks.push(chunk))
+            child.stderr.on('data', chunk => { stderr += String(chunk).slice(0, 500) })
+            child.on('error', error => {
+                if (settled) return
+                settled = true
+                clearTimeout(timer)
+                reject(error)
+            })
+            child.on('close', code => {
+                if (settled) return
+                settled = true
+                clearTimeout(timer)
+                if (code !== 0) return reject(new Error('FFprobe falló: ' + stderr.slice(-250)))
+                try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))) }
+                catch (error) { reject(error) }
+            })
+        })
+        const track = probe.streams?.[0]
+        const duration = Number(probe.format?.duration)
+        if (track?.codec_name !== 'opus' || track?.codec_type !== 'audio' ||
+            !Number.isFinite(duration) || duration <= 0.05) {
+            throw new Error('El audio normalizado no contiene una pista Opus reproducible.')
+        }
+        realAudioSeconds = Math.max(1, Math.ceil(duration))
+        console.log('[stickercanal][OPUS-OK]', {
+            perfil: sock.botProfileId || 'main',
+            segundos: duration.toFixed(2),
+            bytes: ogg.length,
+            frecuencia: track.sample_rate
+        })
+    } finally {
+        await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {})
     }
 
     // jid activa la ruta de carga cruda de Baileys para newsletters.
@@ -2055,7 +2111,7 @@ async function relayExistingSoundSticker(sock, chat, sticker) {
         prepareWAMessageMedia({
             audio: ogg,
             mimetype: 'audio/ogg; codecs=opus',
-            seconds: Math.max(1, Number(audio.seconds) || 1),
+            seconds: realAudioSeconds,
             ptt: Boolean(audio.ptt)
         }, options)
     ])
@@ -2073,7 +2129,7 @@ async function relayExistingSoundSticker(sock, chat, sticker) {
         fileSha256: a.fileSha256,
         fileLength: a.fileLength,
         mimetype: 'audio/ogg; codecs=opus',
-        seconds: Math.max(1, Number(audio.seconds) || 1),
+        seconds: realAudioSeconds,
         ptt: Boolean(audio.ptt),
         waveform: audio.waveform || Uint8Array.from(new Array(64).fill(24))
     })
@@ -2093,6 +2149,33 @@ async function relayExistingSoundSticker(sock, chat, sticker) {
             { stickerMessage: payload },
             { userJid: sock.user?.id }
         )
+    // Verificar que el envoltorio experimental 134 realmente incluya audio.
+        // Esta prueba no sustituye la reproducción desde otra cuenta de WhatsApp.
+        const builtSticker = built.message?.stickerMessage
+        const builtBytes = proto.Message.encode(built.message).finish()
+        const raw134 = protobufBytesField(builtBytes, 134)
+        const rawNested = raw134 && protobufBytesField(raw134, 1)
+        if (!rawNested) {
+            throw new Error('No se generó el envoltorio de audio Message.134 del sticker.')
+        }
+        const rawSticker = protobufBytesField(rawNested, 26)
+        const embeddedBytes = rawSticker && protobufBytesField(rawSticker, 26)
+        if (!embeddedBytes) {
+            throw new Error('El mensaje del canal se generó sin el AudioMessage incrustado.')
+        }
+        const checkedAudio = proto.Message.AudioMessage.decode(embeddedBytes)
+        if (!checkedAudio?.fileSha256 || !(checkedAudio.directPath || checkedAudio.url)) {
+            throw new Error('El audio del canal no incluye SHA-256 y ruta multimedia válidos.')
+        }
+        console.log('[stickercanal][WIRE-OK]', {
+            canal: chat,
+            perfil: sock.botProfileId || 'main',
+            audioRuta: Boolean(checkedAudio.directPath),
+            audioUrl: Boolean(checkedAudio.url),
+            audioSha: Boolean(checkedAudio.fileSha256),
+            audioMediaKey: Boolean(checkedAudio.mediaKey)
+        })
+
         await sock.relayMessage(chat, built.message, { messageId: built.key.id })
         console.log('[stickercanal] Re-subida multimedia solicitada', {
             canal: chat,

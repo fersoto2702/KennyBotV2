@@ -1,6 +1,6 @@
 {
   "firstSeen": 1795230271605,
-  "lastBeat": 1796087108475,
+  "lastBeat": 1796092667474,
   "outages": [
     {
       "from": 1795329627894,
@@ -59,7 +59,7 @@
     },
     {
       "from": 1796084377068,
-      "to": null,
+      "to": 1796087317655,
       "kind": "desconexión"
     }
   ],
@@ -278,13 +278,19 @@
       "profile": "brazil",
       "name": "brazil",
       "from": 1796084347050,
-      "to": null
+      "to": 1796087317655
     },
     {
       "profile": "main",
       "name": "main",
       "from": 1796084377068,
-      "to": null
+      "to": 1796087347755
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796088102735,
+      "to": 1796088132757
     }
   ]
 }

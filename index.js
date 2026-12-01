@@ -678,6 +678,15 @@ async function startBot(profileId) {
                         sock) {
                         return;
                     }
+                    // Diagnostico de vinculacion: confirma que cuenta ocupa cada perfil.
+                    // No se muestran credenciales ni claves de autenticacion.
+                    console.log('[PERFIL-DIAG]', {
+                        perfil: profileId,
+                        nombreBot: profile.name,
+                        carpetaSesion: profile.authFolder,
+                        cuentaConectada: sock.user?.id || null,
+                        lid: sock.user?.lid || null
+                    });
                     botState.connected =
                         true;
                     botState.reconnecting =
