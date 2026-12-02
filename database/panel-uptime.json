@@ -1,6 +1,6 @@
 {
   "firstSeen": 1795230271605,
-  "lastBeat": 1796092667474,
+  "lastBeat": 1796179484699,
   "outages": [
     {
       "from": 1795329627894,
@@ -291,6 +291,150 @@
       "name": "brazil",
       "from": 1796088102735,
       "to": 1796088132757
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796098653486,
+      "to": 1796098668493
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796101666344,
+      "to": 1796101681358
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796107819681,
+      "to": 1796107834685
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796110686302,
+      "to": 1796110701303
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796113837964,
+      "to": 1796113852977
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796116704520,
+      "to": 1796116719530
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796122722716,
+      "to": 1796122737727
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796122857786,
+      "to": 1796122872795
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796125724258,
+      "to": 1796125739272
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796128875976,
+      "to": 1796128890980
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796131742505,
+      "to": 1796131757506
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796131877543,
+      "to": 1796131892555
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796137760662,
+      "to": 1796137775678
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796146780629,
+      "to": 1796146795635
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796147230815,
+      "to": 1796147245816
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796152798836,
+      "to": 1796152813848
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796153249112,
+      "to": 1796153264125
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796154674862,
+      "to": 1796154689867
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796162268858,
+      "to": 1796162283869
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796162749143,
+      "to": 1796162764147
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796165750735,
+      "to": 1796165765745
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796168287025,
+      "to": 1796168302036
+    },
+    {
+      "profile": "main",
+      "name": "main",
+      "from": 1796173254643,
+      "to": 1796173269651
+    },
+    {
+      "profile": "brazil",
+      "name": "brazil",
+      "from": 1796176031148,
+      "to": 1796176046154
     }
   ]
 }

@@ -16,6 +16,8 @@ const welcomeSystem = require('./src/system/welcomeSystem');
 const settings = require('./src/config/settings');
 
 const messagesEvent = require('./eventos/messages');
+// KENNY_PUBLIC_SUBBOTS_V2
+const { makeManager: makePrivateSubbotManager } = require('./src/system/privateSubbots');
 
 const soundSticker = require('./src/system/soundStickerCore');
 
@@ -36,6 +38,11 @@ const cleanupTemp = require('./src/utils/cleanupTemp');
 const logger = require('./src/utils/logger');
 
 const { patchSocket } = require('./src/system/socketManager');
+
+const privateSubbots = makePrivateSubbotManager({
+    makeWASocket, useMultiFileAuthState, fetchLatestBaileysVersion, fetchLatestWaWebVersion,
+    DisconnectReason, P, patchSocket, messagesEvent, soundSticker, settings, logger
+});
 
 const { initDB, pool } = require('./src/database/mysql');
 
@@ -807,6 +814,7 @@ async function startBot(profileId) {
                     }
                     return;
                 }
+                if (await privateSubbots.handle({ sock, msg })) return;
                 const soundStickerHandled = await soundSticker.consumeAudio(sock, msg, String(msg.key.remoteJid).replace(/:\d+@/, '@'));
                 if (soundStickerHandled) {
                     return;
@@ -1093,6 +1101,7 @@ async function shutdown() {
     shuttingDown =
         true;
     logger.info('Cerrando KennyBot...');
+    await privateSubbots.shutdown();
     if (bootstrapRetryTimer) {
         clearTimeout(bootstrapRetryTimer);
         bootstrapRetryTimer =
@@ -1159,5 +1168,7 @@ try {
 } catch (err) {
     logger.error(`StickerEditor no inició: ${err.stack || err.message}`);
 }
+
+privateSubbots.startAuthorized().catch(error => logger.error('[subbot] Restauración: ' + error.message));
 
 bootstrap();

@@ -1,2 +1,8 @@
 
 logs/*.log
+
+# Credenciales y datos de subbots (NO subir a GitHub)
+sessions/private-subbots/
+sessions/private-subbots-v2/
+database/private-subbots.json
+database/subbots-v2.json
