@@ -1,21 +1,3 @@
-KENNYBOT V2 - AJUSTE DE RECEPCION DE COMANDOS
-
-Este paquete corrige dos problemas detectados en los archivos recibidos:
-- fireInitQueries se activa para restablecer las consultas iniciales de Baileys.
-- Los eventos messages.upsert muestran diagnosticos antes de filtros.
-- Los eventos append (historial) siguen sin ejecutar comandos.
-- messages.js no rechaza mensajes notify por desajustes en timestamp; preserva control de duplicados.
-
-IMPORTANTE: El cambio no garantiza recuperar mensajes si la libreria Baileys o la sesion no los emite.
-
-INSTRUCCIONES:
-1. Ctrl+C para detener el bot.
-2. Haz respaldo de index.js y eventos/messages.js.
-3. Reemplaza ambos archivos conservando carpetas.
-4. Ejecuta: node --check index.js
-5. Ejecuta: node --check eventos/messages.js
-6. Ejecuta: node index.js
-7. Prueba .ping desde OTRA CUENTA y busca [UPSERT-DIAG].
-
-Si NO aparece [UPSERT-DIAG], el evento no esta llegando desde Baileys y hay que examinar la version de la libreria o la conexion; no se puede confirmar resolucion solo con una prueba de sintaxis.
-NO BORRES las carpetas auth_info ni auth_info_brazil.
+Instalación: detén KennyBot; haz respaldo de src/system/privateSubbots.js; reemplaza solo ese archivo; ejecuta node --check src/system/privateSubbots.js y node index.js.
+Comandos .subbot, .listsubbot y .delsubbot se pueden iniciar en grupos, pero las respuestas y códigos se envían exclusivamente al privado del solicitante. Para continuar una selección o confirmar borrado, responde en privado.
+No borres sesiones ni carpetas auth.
