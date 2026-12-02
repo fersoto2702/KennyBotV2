@@ -515,7 +515,19 @@ async function runCommand(
     text
 ) {
 
-    return Boolean(
+    const prefix = getMatchedPrefix(text)
+
+    const commandName = prefix
+        ? text.slice(prefix.length).trim().split(/\s+/)[0]?.toLowerCase()
+        : '(sin-prefijo)'
+
+    console.log('[CMD-TRACE] Entrando a commandHandler:', {
+        perfil: getBotProfileId(sock),
+        comando: commandName,
+        chat: from
+    })
+
+    const handled = Boolean(
         await commandHandler({
 
             sock,
@@ -534,6 +546,14 @@ async function runCommand(
 
         })
     )
+
+    console.log('[CMD-TRACE] commandHandler terminó:', {
+        perfil: getBotProfileId(sock),
+        comando: commandName,
+        procesado: handled
+    })
+
+    return handled
 
 }
 
@@ -650,12 +670,22 @@ module.exports =
                     1000
                 )
 
+            // WhatsApp puede entregar eventos con retraso tras reconexiones.
+            // El límite anterior de 15 s descartaba comandos silenciosamente.
+            // Se limita a 180 s para no ejecutar comandos históricos.
+            const ageSeconds = timestamp
+                ? now - timestamp
+                : 0
+
             if (
                 timestamp &&
-                now -
-                    timestamp >
-                15
+                ageSeconds > 180
             ) {
+
+                console.warn(
+                    '[CMD-TRACE] Mensaje antiguo descartado:',
+                    { perfil: botProfileId, edadSegundos: ageSeconds }
+                )
 
                 return
 
@@ -725,6 +755,17 @@ module.exports =
                 getMatchedPrefix(
                     text
                 )
+
+            if (matchedPrefix) {
+
+                console.log('[CMD-TRACE] Comando recibido en messages.js:', {
+                    perfil: botProfileId,
+                    comando: text.slice(matchedPrefix.length).trim().split(/\s+/)[0]?.toLowerCase(),
+                    edadSegundos: ageSeconds,
+                    propio: isFromMe
+                })
+
+            }
 
             /*
              * Mensajes enviados desde la propia
