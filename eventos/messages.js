@@ -198,27 +198,18 @@ function getBotName(
 
 function getPrefixes() {
 
-    return (
-        Array.isArray(
-            settings?.prefixes
-        )
-            ? settings.prefixes
-            : [
-                settings?.prefix ||
-                '/'
-            ]
-    )
-        .map(
-            prefix =>
-                String(
-                    prefix ||
-                    ''
-                )
-                    .trim()
-        )
-        .filter(
-            Boolean
-        )
+    // Los comandos históricos del bot utilizan . / y #.
+    // Respetar también los prefijos adicionales configurados.
+    const configured = Array.isArray(settings?.prefixes)
+        ? settings.prefixes
+        : [settings?.prefix]
+
+    return [...new Set([
+        '.',
+        '/',
+        '#',
+        ...configured
+    ].map(value => String(value || '').trim()).filter(Boolean))]
 
 }
 
@@ -864,6 +855,38 @@ module.exports =
             logger.event(
                 `[${botProfileId}] ${sender.split('@')[0]} -> ${text}`
             )
+
+            // KENNY-COMMAND-FIRST: los comandos no esperan la base de datos,
+            // recompensas, minijuegos ni tareas de actividad.
+            if (matchedPrefix) {
+                let handled = false
+
+                try {
+                    handled = await runCommand(sock, msg, from, text)
+                } catch (error) {
+                    logger.error(`${botName} | Command Handler Error: ${error.stack || error.message}`)
+                }
+
+                // Las estadísticas se registran después, sin bloquear la respuesta.
+                if (handled) {
+                    Promise.resolve().then(async () => {
+                        const commandMember = await ensureMember(
+                            sender,
+                            senderAlt,
+                            msg.pushName || null
+                        )
+
+                        if (!commandMember) return
+                        await registerCommand(commandMember.id)
+                        await registerSeasonCommand(commandMember.id)
+                        await syncCommandObjectives(commandMember.id)
+                    }).catch(error => {
+                        logger.error(`${botName} | Command Stats Error: ${error.stack || error.message}`)
+                    })
+                }
+
+                return handled
+            }
 
             let isSpam =
                 false

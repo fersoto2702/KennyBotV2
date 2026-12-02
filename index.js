@@ -16,6 +16,7 @@ const welcomeSystem = require('./src/system/welcomeSystem');
 const settings = require('./src/config/settings');
 
 const messagesEvent = require('./eventos/messages');
+const getIncomingText = require('./src/utils/getText');
 // KENNY_PUBLIC_SUBBOTS_V2
 const { makeManager: makePrivateSubbotManager } = require('./src/system/privateSubbots');
 
@@ -768,104 +769,87 @@ async function startBot(profileId) {
             }
             await handleGlobalRoleParticipantUpdate(sock, profile, update);
         });
-        // Solo procesar mensajes nuevos; los mensajes de historial llegan como 'append'.
+        // KENNY-COMMAND-FIRST: procesar comandos ANTES de tareas opcionales.
+        // Los mensajes de historial (append) no disparan comandos antiguos.
         sock.ev.on('messages.upsert', async ({ messages, type }) => {
-            try {
-                // Diagnóstico antes de cualquier filtro o return.
-                // No muestra el contenido de mensajes ni enlaces.
-                console.log('[UPSERT-DIAG]', {
-                    perfil: profileId,
-                    tipo: type || '(sin tipo)',
-                    cantidad: messages?.length || 0,
-                    mensajes: (messages || []).map(m => ({
-                        id: m.key?.id,
-                        propio: Boolean(m.key?.fromMe),
-                        tieneContenido: Boolean(m.message)
-                    }))
-                });
+            if (botState.sock !== sock || shuttingDown) return;
 
-                if (botState.sock !==
-                    sock) {
-                    return;
-                }
-
-                // Baileys clasifica las sincronizaciones como 'append'.
-                // Nunca ejecutar comandos provenientes del historial.
-                if (type !== 'notify') {
-                    console.log('[CMD-DIAG]', profileId,
-                        'upsert no procesado (no es mensaje nuevo):', type || '(sin tipo)');
-                    return;
-                }
-
-                const msg = messages?.[0];
-                if (!msg) {
-                    return;
-                }
-                if (!msg.message) {
-                    return;
-                }
-                if (msg.key?.remoteJid ===
-                    'status@broadcast') {
-                    return;
-                }
-                const panelText = msg.message.conversation ||
-                    msg.message.extendedTextMessage?.text ||
-                    msg.message.imageMessage?.caption ||
-                    msg.message.videoMessage?.caption ||
-                    '';
-                global.panelActivity?.incoming({
-                    profile: profileId,
-                    jid: msg.key?.remoteJid,
-                    fromMe: msg.key?.fromMe,
-                    name: msg.pushName,
-                    text: panelText
-                });
-                // DIAG-COMMANDS-V1: registra solo el nombre del comando, nunca enlaces ni contenido privado.
-                const diagBody = String(panelText || '').trim();
-                const diagMatch = /^[./#]([^\s]+)/.exec(diagBody);
-                const diagCmd = diagMatch ? diagMatch[1].toLowerCase() : null;
-                if (diagCmd) {
-                    console.log('[CMD-DIAG]', profileId, diagCmd, 'recibido', {
-                        fromMe: Boolean(msg.key?.fromMe),
-                        chatType: String(msg.key?.remoteJid || '').endsWith('@g.us') ? 'grupo' : 'privado'
-                    });
-                }
-                const maintenanceGate = global.panelMaintenance?.check({
-                    jid: msg.key?.remoteJid,
-                    fromMe: msg.key?.fromMe,
-                    sender: msg.key?.participant ||
-                        msg.participant,
-                    text: panelText
-                });
-                if (maintenanceGate?.block) {
-                    if (diagCmd) console.warn('[CMD-DIAG]', profileId, diagCmd, 'BLOQUEADO_POR_MANTENIMIENTO');
-                    if (maintenanceGate.reply) {
-                        await sock.sendMessage(msg.key.remoteJid, {
-                            text: maintenanceGate.reply
-                        }, {
-                            quoted: msg
-                        }).catch(() => { });
-                    }
-                    return;
-                }
-                const subbotHandled = await privateSubbots.handle({ sock, msg });
-                if (subbotHandled) {
-                    if (diagCmd) console.warn('[CMD-DIAG]', profileId, diagCmd, 'CONSUMIDO_POR_SUBBOTS');
-                    return;
-                }
-                const soundStickerHandled = await soundSticker.consumeAudio(sock, msg, String(msg.key.remoteJid).replace(/:\d+@/, '@'));
-                if (soundStickerHandled) {
-                    if (diagCmd) console.warn('[CMD-DIAG]', profileId, diagCmd, 'CONSUMIDO_POR_STICKERAUDIO');
-                    return;
-                }
-                if (diagCmd) console.log('[CMD-DIAG]', profileId, diagCmd, 'ENTREGADO_A_MESSAGES');
-                await messagesEvent(sock, messages);
-                if (diagCmd) console.log('[CMD-DIAG]', profileId, diagCmd, 'MESSAGES_TERMINO');
+            if (type === 'append') return;
+            if (type && type !== 'notify') {
+                console.warn('[KennyBot] Tipo de mensaje omitido:', profileId, type);
+                return;
             }
 
-            catch (err) {
-                global.panelActivity?.error(profileId, err.message);
-                logger.error(`${profile.name} | Messages Error: ${err.stack || err.message}`);
+            for (const msg of messages || []) {
+                if (!msg?.message || !msg.key?.remoteJid ||
+                    msg.key.remoteJid === 'status@broadcast') continue;
+
+                try {
+                    // La extracción compartida reconoce también mensajes efímeros.
+                    const extractedText = getIncomingText(msg);
+                    const commandText = String(extractedText || '').trim();
+                    const possibleCommand = /^[./#]([^\s]+)/.exec(commandText);
+                    const commandName = possibleCommand?.[1]?.toLowerCase() || null;
+                    const isSubbotCommand = ['subbot', 'listsubbot', 'delsubbot']
+                        .includes(commandName);
+
+                    // La telemetría del panel nunca debe impedir un comando.
+                    try {
+                        global.panelActivity?.incoming({
+                            profile: profileId,
+                            jid: msg.key.remoteJid,
+                            fromMe: msg.key.fromMe,
+                            name: msg.pushName,
+                            text: commandName ? '[comando] ' + commandName : commandText
+                        });
+                    } catch (error) {
+                        logger.warn(profile.name + ' | Panel activity: ' + error.message);
+                    }
+
+                    if (commandName) {
+                        console.log('[CMD]', profileId, commandName, 'recibido');
+
+                        // Los comandos de gestión de subbots tienen su propio flujo.
+                        if (isSubbotCommand) {
+                            const handled = await privateSubbots.handle({ sock, msg });
+                            if (handled) continue;
+                        }
+
+                        // Nada de StickerAudio, base de datos ni tareas del panel
+                        // se ejecuta antes del enrutador de comandos normales.
+                        await messagesEvent(sock, [msg]);
+                        console.log('[CMD]', profileId, commandName, 'procesado');
+                        continue;
+                    }
+
+                    // En los mensajes normales se mantienen los flujos de
+                    // mantenimiento, subbots, audio y estadísticas.
+                    const maintenanceGate = global.panelMaintenance?.check({
+                        jid: msg.key.remoteJid,
+                        fromMe: msg.key.fromMe,
+                        sender: msg.key.participant || msg.participant,
+                        text: commandText
+                    });
+                    if (maintenanceGate?.block) {
+                        if (maintenanceGate.reply) {
+                            await sock.sendMessage(msg.key.remoteJid,
+                                { text: maintenanceGate.reply },
+                                { quoted: msg }).catch(() => {});
+                        }
+                        continue;
+                    }
+
+                    if (await privateSubbots.handle({ sock, msg })) continue;
+                    if (await soundSticker.consumeAudio(
+                        sock, msg,
+                        String(msg.key.remoteJid).replace(/:\d+@/, '@')
+                    )) continue;
+                    await messagesEvent(sock, [msg]);
+                } catch (error) {
+                    try { global.panelActivity?.error(profileId, error.message); } catch {}
+                    logger.error(profile.name + ' | Messages Error: ' +
+                        (error.stack || error.message));
+                }
             }
         });
         botState.starting =

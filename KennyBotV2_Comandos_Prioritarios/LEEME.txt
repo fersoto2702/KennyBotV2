@@ -1,0 +1,26 @@
+KENNYBOT V2 — COMANDOS PRIORITARIOS
+
+1. Detén el proceso con Ctrl+C (o pm2 stop KennyBotV2).
+2. Haz copia de seguridad de index.js y eventos/messages.js.
+3. Copia index.js a la raíz de KennyBotV2.
+4. Copia eventos/messages.js a KennyBotV2/eventos/messages.js.
+5. No modifiques auth_info, auth_info_brazil, sessions ni los archivos de datos.
+6. Comprueba con:
+   node --check index.js
+   node --check eventos/messages.js
+7. Inicia una sola instancia: node index.js (o pm2 restart KennyBotV2).
+8. Prueba .ping y .menu desde otra cuenta.
+
+CAMBIOS
+- Procesa todos los mensajes de cada upsert notify, no solo el primero.
+- Los comandos usan el enrutador general directamente, antes de procesamiento secundario.
+- Las tareas de BD, logros, juegos, spam y anti-enlaces no bloquean el enrutamiento de comandos; los usuarios silenciados siguen siendo bloqueados.
+- Conserva el manejo especial de .subbot, .delsubbot, .listsubbot.
+- Prefijos . / # garantizados, además de cualquier prefijo personalizado.
+- Los comandos no se rechazan por discrepancias de timestamp; se conserva deduplicación por ID.
+- No procesa eventos append (historial).
+
+ADVERTENCIAS
+- Esta versión prioriza los comandos sobre los filtros de spam/anti-enlaces y sobre el modo mantenimiento del panel. Las políticas de moderación podrían no aplicarse a textos que comiencen por prefijos de comando.
+- No se ha probado contra una sesión real de WhatsApp, solamente sintaxis y estructura local. Si Baileys no emite mensajes.upsert, un cambio en index.js no puede reparar la conexión por sí solo.
+- No implica reiniciar procesos automáticamente.
