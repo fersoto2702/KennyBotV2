@@ -566,6 +566,12 @@ async function execute({ sock, msg, from, args = [] }) {
         return reply(sock, chat, msg, `${ICON.error} Para pruebasticker responde a un sticker (normal o sonoro), no a un video.`)
     }
 
+    if (!diagnostic && !stickerTest && !imageTest &&
+        !['video', 'sticker'].includes(chosen?.type)) {
+        return reply(sock, chat, msg,
+            `${ICON.error} Para publicar con sonido debes responder a un video con audio o a un sticker sonoro.`)
+    }
+
     const id = `${sock.botProfileId || 'main'}|${senderId(msg)}|${chat}`
     const waitMs = remainingCooldown(id)
     if (waitMs) {
@@ -696,6 +702,15 @@ async function execute({ sock, msg, from, args = [] }) {
             if (typeof core.relayExistingSoundSticker !== 'function') {
                 throw new Error('soundStickerCore no exporta relayExistingSoundSticker().')
             }
+
+            if (typeof core.inspectStickerAudio === 'function') {
+                const audioState = await core.inspectStickerAudio(chosen.data)
+                console.log('[stickercanal][AUDIO-DIAG] Referencias del sticker citado:', {
+                    perfil: sock.botProfileId || 'main',
+                    ...audioState
+                })
+            }
+
             stats = await core.relayExistingSoundSticker(sock, channel.jid, chosen.data)
         }
 

@@ -430,6 +430,24 @@ async function recallIncomingStickerAudio(sticker) {
     return null
 }
 
+// Diagnóstico seguro: solo expone presencia de datos, nunca claves privadas.
+async function inspectStickerAudio(sticker) {
+    const embedded = sticker?.audioMessage || sticker?.audio || null
+    const cached = await recallIncomingStickerAudio(sticker)
+
+    return {
+        stickerSha: Boolean(sticker?.fileSha256),
+        stickerMediaKey: Boolean(sticker?.mediaKey),
+        stickerTimestamp: sticker?.mediaKeyTimestamp != null,
+        embeddedAudio: Boolean(embedded),
+        embeddedAudioKey: Boolean(embedded?.mediaKey),
+        embeddedAudioSha: Boolean(embedded?.fileSha256),
+        cacheAudio: Boolean(cached),
+        cacheKeyCount: [attachmentKey(sticker), contentAudioKey(sticker)]
+            .filter(Boolean).length
+    }
+}
+
 function embeddedAudioFromWire(bytes) {
     if (!bytes?.length) return null
 
@@ -1369,7 +1387,9 @@ async function sendSticker(
 
         attachment.set(k, encodedAudio)
 
-        await rememberGeneratedAudio(k, encodedAudio)
+        // Guardar por dos claves: SHA + timestamp y SHA del contenido.
+        // Los mensajes citados pueden perder mediaKeyTimestamp, pero no fileSha256.
+        await recordIncomingStickerAudio(s, audio)
 
     }
 
@@ -1961,6 +1981,12 @@ async function relayExistingSoundSticker(sock, chat, sticker) {
     const embedded = sticker.audioMessage || sticker.audio
     let audio = embedded || null
     let audioOrigin = embedded ? 'incrustado' : 'ninguno'
+
+    // Si este mensaje trae el audio completo, conservarlo para citas futuras.
+    if (audio?.mediaKey && audio?.fileSha256 && sticker.fileSha256) {
+        await recordIncomingStickerAudio(sticker, audio)
+    }
+
     if (!audio?.mediaKey || !audio?.fileSha256) {
         const saved = await recallIncomingStickerAudio(sticker)
         if (saved) {
@@ -1984,7 +2010,8 @@ async function relayExistingSoundSticker(sock, chat, sticker) {
             audioIncrustado: Boolean(embedded),
             audioMediaKey: Boolean(audio?.mediaKey),
             audioSha: Boolean(audio?.fileSha256),
-            audioDirectPath: Boolean(audio?.directPath)
+            audioDirectPath: Boolean(audio?.directPath),
+            ...await inspectStickerAudio(sticker)
         })
         throw new Error(
             'Este sticker llegó sin una referencia de audio descargable. ' +
@@ -2201,6 +2228,7 @@ module.exports = {
 
     makeAndSend,
     relayExistingSoundSticker,
+    inspectStickerAudio,
     saveMedia,
     downloadPublicVideo,
     downloadPublicAudio,
