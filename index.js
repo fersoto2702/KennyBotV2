@@ -797,6 +797,16 @@ async function startBot(profileId) {
                     name: msg.pushName,
                     text: panelText
                 });
+                // DIAG-COMMANDS-V1: registra solo el nombre del comando, nunca enlaces ni contenido privado.
+                const diagBody = String(panelText || '').trim();
+                const diagMatch = /^[./#]([^\s]+)/.exec(diagBody);
+                const diagCmd = diagMatch ? diagMatch[1].toLowerCase() : null;
+                if (diagCmd) {
+                    console.log('[CMD-DIAG]', profileId, diagCmd, 'recibido', {
+                        fromMe: Boolean(msg.key?.fromMe),
+                        chatType: String(msg.key?.remoteJid || '').endsWith('@g.us') ? 'grupo' : 'privado'
+                    });
+                }
                 const maintenanceGate = global.panelMaintenance?.check({
                     jid: msg.key?.remoteJid,
                     fromMe: msg.key?.fromMe,
@@ -805,6 +815,7 @@ async function startBot(profileId) {
                     text: panelText
                 });
                 if (maintenanceGate?.block) {
+                    if (diagCmd) console.warn('[CMD-DIAG]', profileId, diagCmd, 'BLOQUEADO_POR_MANTENIMIENTO');
                     if (maintenanceGate.reply) {
                         await sock.sendMessage(msg.key.remoteJid, {
                             text: maintenanceGate.reply
@@ -814,12 +825,19 @@ async function startBot(profileId) {
                     }
                     return;
                 }
-                if (await privateSubbots.handle({ sock, msg })) return;
-                const soundStickerHandled = await soundSticker.consumeAudio(sock, msg, String(msg.key.remoteJid).replace(/:\d+@/, '@'));
-                if (soundStickerHandled) {
+                const subbotHandled = await privateSubbots.handle({ sock, msg });
+                if (subbotHandled) {
+                    if (diagCmd) console.warn('[CMD-DIAG]', profileId, diagCmd, 'CONSUMIDO_POR_SUBBOTS');
                     return;
                 }
+                const soundStickerHandled = await soundSticker.consumeAudio(sock, msg, String(msg.key.remoteJid).replace(/:\d+@/, '@'));
+                if (soundStickerHandled) {
+                    if (diagCmd) console.warn('[CMD-DIAG]', profileId, diagCmd, 'CONSUMIDO_POR_STICKERAUDIO');
+                    return;
+                }
+                if (diagCmd) console.log('[CMD-DIAG]', profileId, diagCmd, 'ENTREGADO_A_MESSAGES');
                 await messagesEvent(sock, messages);
+                if (diagCmd) console.log('[CMD-DIAG]', profileId, diagCmd, 'MESSAGES_TERMINO');
             }
             catch (err) {
                 global.panelActivity?.error(profileId, err.message);
