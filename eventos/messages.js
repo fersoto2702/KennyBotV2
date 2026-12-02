@@ -670,24 +670,19 @@ module.exports =
                     1000
                 )
 
-            // WhatsApp puede entregar eventos con retraso tras reconexiones.
-            // El límite anterior de 15 s descartaba comandos silenciosamente.
-            // Se limita a 180 s para no ejecutar comandos históricos.
+            // La antigüedad NO decide si se ejecuta un comando:
+            // el evento 'notify' se filtra en index.js, antes de llegar aquí.
+            // Algunos dispositivos presentan un desfase considerable.
             const ageSeconds = timestamp
                 ? now - timestamp
                 : 0
 
-            if (
-                timestamp &&
-                ageSeconds > 180
-            ) {
+            if (timestamp && Math.abs(ageSeconds) > 180) {
 
-                console.warn(
-                    '[CMD-TRACE] Mensaje antiguo descartado:',
-                    { perfil: botProfileId, edadSegundos: ageSeconds }
-                )
-
-                return
+                console.warn('[CMD-TRACE] Desfase de timestamp (no bloqueante):', {
+                    perfil: botProfileId,
+                    edadSegundos: ageSeconds
+                })
 
             }
 

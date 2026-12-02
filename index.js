@@ -768,12 +768,23 @@ async function startBot(profileId) {
             }
             await handleGlobalRoleParticipantUpdate(sock, profile, update);
         });
-        sock.ev.on('messages.upsert', async ({ messages }) => {
+        // Solo procesar mensajes nuevos; los mensajes de historial llegan como 'append'.
+        sock.ev.on('messages.upsert', async ({ messages, type }) => {
             try {
                 if (botState.sock !==
                     sock) {
                     return;
                 }
+
+                // Baileys clasifica las sincronizaciones como 'append'.
+                // Nunca ejecutar comandos provenientes del historial.
+                if (type !== 'notify') {
+                    if (type && type !== 'append') {
+                        console.log('[CMD-DIAG]', profileId, 'upsert ignorado:', type);
+                    }
+                    return;
+                }
+
                 const msg = messages?.[0];
                 if (!msg) {
                     return;

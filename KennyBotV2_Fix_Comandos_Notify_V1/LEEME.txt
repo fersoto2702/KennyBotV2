@@ -1,0 +1,28 @@
+KENNYBOT V2 - FIX DE COMANDOS Y MENSAJES NOTIFY
+
+Archivos:
+  index.js -> carpeta principal de KennyBotV2
+  eventos/messages.js -> carpeta eventos/ del proyecto
+  También se incluyen archivos TXT equivalentes.
+
+Instalación:
+  1. Detén KennyBot (Ctrl+C).
+  2. Crea una copia de seguridad de index.js y eventos/messages.js.
+  3. Reemplaza SOLO esos dos archivos, respetando la estructura indicada.
+  4. Ejecuta:
+     node --check index.js
+     node --check eventos/messages.js
+     node index.js
+  5. Tras la conexión, ejecuta .ping y después .tiktok con un enlace válido.
+
+Qué cambia:
+  - index.js procesa únicamente messages.upsert tipo 'notify', no eventos 'append' de historial.
+  - eventos/messages.js ya no bloquea mensajes por un retraso de timestamp.
+  - Conserva la deduplicación por perfil/chat/id, filtros y mensajes de diagnóstico.
+  - No altera sesiones, subbots, menús, descargas ni parches de stickers.
+
+Notas:
+  - Este arreglo se basa en los dos archivos más recientes compartidos.
+  - Un mensaje histórico excepcional clasificado como 'notify' podría pasar el filtro;
+    si sucede, comparte los registros. No ejecutar comandos peligrosos al iniciar.
+  - La aplicación en WhatsApp real no ha sido verificada aquí.
