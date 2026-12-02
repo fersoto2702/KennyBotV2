@@ -771,6 +771,19 @@ async function startBot(profileId) {
         // Solo procesar mensajes nuevos; los mensajes de historial llegan como 'append'.
         sock.ev.on('messages.upsert', async ({ messages, type }) => {
             try {
+                // Diagnóstico antes de cualquier filtro o return.
+                // No muestra el contenido de mensajes ni enlaces.
+                console.log('[UPSERT-DIAG]', {
+                    perfil: profileId,
+                    tipo: type || '(sin tipo)',
+                    cantidad: messages?.length || 0,
+                    mensajes: (messages || []).map(m => ({
+                        id: m.key?.id,
+                        propio: Boolean(m.key?.fromMe),
+                        tieneContenido: Boolean(m.message)
+                    }))
+                });
+
                 if (botState.sock !==
                     sock) {
                     return;
@@ -850,6 +863,7 @@ async function startBot(profileId) {
                 await messagesEvent(sock, messages);
                 if (diagCmd) console.log('[CMD-DIAG]', profileId, diagCmd, 'MESSAGES_TERMINO');
             }
+
             catch (err) {
                 global.panelActivity?.error(profileId, err.message);
                 logger.error(`${profile.name} | Messages Error: ${err.stack || err.message}`);
