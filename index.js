@@ -612,7 +612,7 @@ async function startBot(profileId) {
             ],
             markOnlineOnConnect: false,
             syncFullHistory: false,
-            fireInitQueries: false,
+            fireInitQueries: true, // Restaurar consultas iniciales de Baileys
             generateHighQualityLinkPreview: false,
             connectTimeoutMs: 60000,
             defaultQueryTimeoutMs: 60000,
@@ -792,9 +792,8 @@ async function startBot(profileId) {
                 // Baileys clasifica las sincronizaciones como 'append'.
                 // Nunca ejecutar comandos provenientes del historial.
                 if (type !== 'notify') {
-                    if (type && type !== 'append') {
-                        console.log('[CMD-DIAG]', profileId, 'upsert ignorado:', type);
-                    }
+                    console.log('[CMD-DIAG]', profileId,
+                        'upsert no procesado (no es mensaje nuevo):', type || '(sin tipo)');
                     return;
                 }
 

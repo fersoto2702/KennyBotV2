@@ -1,21 +1,21 @@
-KENNYBOT V2 · Normalización OGG al publicar stickers sonoros en canales
+KENNYBOT V2 - AJUSTE DE RECEPCION DE COMANDOS
 
-Qué corrige:
-El parche de re-subida rechazaba cualquier audio descargado cuyo encabezado no comenzara con OggS.
-Ahora intenta transcodificar otros contenedores reconocidos por FFmpeg a OGG/Opus.
-Solo altera relayExistingSoundSticker y conserva los demás parches.
+Este paquete corrige dos problemas detectados en los archivos recibidos:
+- fireInitQueries se activa para restablecer las consultas iniciales de Baileys.
+- Los eventos messages.upsert muestran diagnosticos antes de filtros.
+- Los eventos append (historial) siguen sin ejecutar comandos.
+- messages.js no rechaza mensajes notify por desajustes en timestamp; preserva control de duplicados.
 
-INSTALACIÓN
-1. Apaga KennyBot (Ctrl+C).
-2. Copia aplicar_normalizacion_ogg_stickercanal.js a la raíz del proyecto.
-3. Ejecuta: node .\aplicar_normalizacion_ogg_stickercanal.js
-4. Ejecuta: node --check .\src\system\soundStickerCore.js
-5. Inicia: node index.js
-6. Publica un sticker NUEVO creado por terceros y comprueba desde otro teléfono.
+IMPORTANTE: El cambio no garantiza recuperar mensajes si la libreria Baileys o la sesion no los emite.
 
-Si FFmpeg no reconoce el audio:
-La consola indicará mimetype, encabezadoHex y error exacto de FFmpeg. No muestra claves multimedia.
-El programa produce un respaldo .backup-ogg-... antes de cambiar el archivo.
+INSTRUCCIONES:
+1. Ctrl+C para detener el bot.
+2. Haz respaldo de index.js y eventos/messages.js.
+3. Reemplaza ambos archivos conservando carpetas.
+4. Ejecuta: node --check index.js
+5. Ejecuta: node --check eventos/messages.js
+6. Ejecuta: node index.js
+7. Prueba .ping desde OTRA CUENTA y busca [UPSERT-DIAG].
 
-Limitación:
-No podemos garantizar que todos los formatos de audio de terceros sean interpretables; si FFmpeg no los reconoce, hay que investigar el formato real, no falsificar un archivo OGG.
+Si NO aparece [UPSERT-DIAG], el evento no esta llegando desde Baileys y hay que examinar la version de la libreria o la conexion; no se puede confirmar resolucion solo con una prueba de sintaxis.
+NO BORRES las carpetas auth_info ni auth_info_brazil.
