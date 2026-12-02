@@ -27,6 +27,16 @@ const MAX_RETRY_MS = 300000
 
 const QR_MIN_GAP_MS = 12000
 
+const ANSI = { reset: '\x1b[0m', dim: '\x1b[2m', cyan: '\x1b[36m', yellow: '\x1b[33m', red: '\x1b[31m', green: '\x1b[32m' }
+
+const COLOR_ENABLED = Boolean(process.stdout && process.stdout.isTTY) && !process.env.NO_COLOR
+
+const colorize = (code, text) => COLOR_ENABLED ? `${code}${text}${ANSI.reset}` : text
+
+const stamp = () => new Date().toLocaleTimeString('es-MX', { hour12: false })
+
+const DIVIDER = '━━━━━━━━━━━━━━━━━━━━'
+
 const mask = s => String(s || '').replace(/\d(?=\d{4})/g, '•')
 
 const digits = v => String(v || '').replace(/\D/g, '')
@@ -34,6 +44,8 @@ const digits = v => String(v || '').replace(/\D/g, '')
 const jidPhone = j => String(j || '').replace(/:\d+@/, '@').split('@')[0]
 
 const isPhone = s => /^\d{8,15}$/.test(String(s || ''))
+
+const modeIcon = mode => mode === 'qr' ? '📷' : '🔑'
 
 function unwrap(message)
 {
@@ -157,6 +169,14 @@ function makeManager(deps)
 
     let writeQueue = Promise.resolve()
 
+    function log(level, text)
+    {
+        const color = level === 'error' ? ANSI.red : level === 'warn' ? ANSI.yellow : ANSI.green
+
+        const icon = level === 'error' ? '❌' : level === 'warn' ? '⚠️' : '✅'
+
+        logger?.[level]?.(colorize(color, `${colorize(ANSI.dim, '[' + stamp() + ']')} ${icon} ${text}`))
+    }
     function updateDb(fn)
     {
         const work = writeQueue.then(async () =>
@@ -200,12 +220,12 @@ function makeManager(deps)
     {
         if (!list.length)
         {
-            return 'No hay subbots registrados.'
+            return `🤖 *KENNYBOT V2 · SUBBOTS*\n${DIVIDER}\n\nNo hay subbots registrados.`
         }
-        return '🤖 *KENNYBOT V2 · SUBBOTS*\n\n' + list.map((s, i) =>
-            `${i + 1}. ${s.alias || 'Subbot'} · ${stateLabel(s.id)}${admin ? '\n   Dueño: ' + mask(s.owner) : ''}\n   ID: ${s.id.slice(0, 8)}`
+        return `🤖 *KENNYBOT V2 · SUBBOTS*\n${DIVIDER}\n\n` + list.map((s, i) =>
+            `${i + 1}. ${modeIcon(s.mode)} ${s.alias || 'Subbot'} · ${stateLabel(s.id)}${admin ? '\n   Dueño: ' + mask(s.owner) : ''}\n   ID: \`${s.id.slice(0, 8)}\``
 
-        ).join('\n\n') + `\n\nTotal: ${list.length}`
+        ).join('\n\n') + `\n\n${DIVIDER}\nTotal: ${list.length}`
     }
     async function say(sock, chat, msg, text) { await sock.sendMessage(chat, { text }, { quoted: msg }) }
 
@@ -221,7 +241,7 @@ function makeManager(deps)
 
             clearTimeout(s.retry)
 
-            try { if (logout && s.sock?.logout) await s.sock.logout() } catch (e) { logger?.warn?.('[subbot] logout: ' + e.message) }
+            try { if (logout && s.sock?.logout) await s.sock.logout() } catch (e) { log('warn', '[subbot] logout: ' + e.message) }
 
             try { s.sock?.end?.(new Error('Subbot detenido')) } catch (_) { }
         }
@@ -342,7 +362,7 @@ function makeManager(deps)
                                 continue
                             }
                             await messagesEvent(sock, [msg])
-                        } catch (e) { logger?.error?.('[subbot] Mensaje: ' + e.message) }
+                        } catch (e) { log('error', '[subbot] Mensaje: ' + e.message) }
                     }
                 })
 
@@ -358,7 +378,7 @@ function makeManager(deps)
                     {
                         state.qrSent = Date.now()
 
-                        try { await sendQr(delivery.qr, qr) } catch (e) { logger?.warn?.('[subbot] QR: ' + e.message); await delivery.error?.(e.message) }
+                        try { await sendQr(delivery.qr, qr) } catch (e) { log('warn', '[subbot] QR: ' + e.message); await delivery.error?.(e.message) }
                     }
                     if (connection === 'connecting' && initial && record.mode === 'code' && !auth.state.creds.registered && !requested)
                     {
@@ -378,7 +398,7 @@ function makeManager(deps)
                     {
                         state.online = true; state.starting = false; state.retries = 0
 
-                        logger?.info?.('[subbot] Conectado: ' + record.id.slice(0, 8))
+                        log('info', '[subbot] Conectado: ' + record.id.slice(0, 8))
                     } else if (connection === 'close')
                     {
                         state.online = false; state.starting = false
@@ -389,7 +409,7 @@ function makeManager(deps)
                         {
                             await stop(record.id)
 
-                            logger?.warn?.('[subbot] Sesión desconectada; requiere nueva vinculación: ' + record.id.slice(0, 8))
+                            log('warn', '[subbot] Sesión desconectada; requiere nueva vinculación: ' + record.id.slice(0, 8))
 
                             return
                         }
@@ -407,7 +427,7 @@ function makeManager(deps)
 
                         clearTimeout(state.retry)
 
-                        state.retry = setTimeout(() => launch(false).catch(e => logger?.error?.('[subbot] Reconexión: ' + e.message)), delay)
+                        state.retry = setTimeout(() => launch(false).catch(e => log('error', '[subbot] Reconexión: ' + e.message)), delay)
 
                         state.retry.unref?.()
                     }
@@ -426,11 +446,11 @@ function makeManager(deps)
 
                 const delay = Math.min(MAX_RETRY_MS, RETRY_MS * Math.pow(2, Math.min(state.retries - 1, 4)))
 
-                state.retry = setTimeout(() => launch(false).catch(err => logger?.error?.(err.message)), delay)
+                state.retry = setTimeout(() => launch(false).catch(err => log('error', '[subbot] Reconexión: ' + err.message)), delay)
 
                 state.retry.unref?.()
 
-                logger?.error?.('[subbot] Conexión: ' + e.message)
+                log('error', '[subbot] Conexión: ' + e.message)
             }
         }
         await launch(true)
@@ -521,8 +541,8 @@ function makeManager(deps)
 
             setPending(who, { step: 'choose-delete', ids: own.map(s => s.id) })
 
-            await say(sock, chat, msg, '🗑️ *¿QUÉ SUBBOT QUIERES DESVINCULAR?*\n\n' + own.map((s, i) =>
-                `${i + 1}. ${s.alias || 'Subbot'} — ${stateLabel(s.id)} · ${s.id.slice(0, 8)}`
+            await say(sock, chat, msg, `🗑️ *¿QUÉ SUBBOT QUIERES DESVINCULAR?*\n${DIVIDER}\n\n` + own.map((s, i) =>
+                `${i + 1}. ${modeIcon(s.mode)} ${s.alias || 'Subbot'} — ${stateLabel(s.id)} · \`${s.id.slice(0, 8)}\``
 
             ).join('\n') + '\n\nResponde con el número de la opción o CANCELAR.')
 
@@ -532,7 +552,7 @@ function makeManager(deps)
         {
             setPending(who, { step: 'choose-method' })
 
-            await say(sock, chat, msg, '🤖 *KENNYBOT V2 · CREAR SUBBOT*\n\n1. 🔑 Código de vinculación\n2. 📷 Código QR\n\nResponde *1* o *2* (o CANCELAR).\n\nSolo vincula cuentas propias o con permiso de su titular.')
+            await say(sock, chat, msg, `🤖 *KENNYBOT V2 · CREAR SUBBOT*\n${DIVIDER}\n\n1. 🔑 Código de vinculación\n2. 📷 Código QR\n\nResponde *1* o *2* (o CANCELAR).\n\n_Solo vincula cuentas propias o con permiso de su titular._`)
 
             return true
         }
@@ -639,7 +659,7 @@ function makeManager(deps)
 
             await removeSession(p.id)
 
-            await say(sock, chat, msg, '✅ Subbot desvinculado y credenciales locales eliminadas.')
+            await say(sock, chat, msg, '✅ Subbot desvinculado y credenciales locales eliminadas.\n\n▫️ KennyBot V2')
 
             return true
         }
@@ -655,7 +675,7 @@ function makeManager(deps)
 
             for (const id of ids) await removeSession(id)
 
-            await say(sock, chat, msg, `✅ Se desvincularon ${ids.length} subbots. Los perfiles main y brazil no fueron modificados.`)
+            await say(sock, chat, msg, `✅ Se desvincularon ${ids.length} subbots. Los perfiles main y brazil no fueron modificados.\n\n▫️ KennyBot V2`)
 
             return true
         }
@@ -671,7 +691,7 @@ function makeManager(deps)
         {
             if (fs.existsSync(path.join(dirFor(record.id), 'creds.json')))
             {
-                await connect(record).catch(e => logger?.error?.('[subbot] Restauración: ' + e.message))
+                await connect(record).catch(e => log('error', '[subbot] Restauración: ' + e.message))
             }
         }
     }
