@@ -1,26 +1,22 @@
 /* ───────────────────────────────────────────────────────────────
  * KENNYBOT V2 · STICKERCANAL
- * Publicar stickers con sonido en canales de WhatsApp, por enlace,
- * con modos de diagnóstico para aislar texto / sticker / imagen.
+ * Publicación de stickers sonoros en canales por enlace.
  *
- * Índice:
- *   Constantes e íconos ................. línea 30
- *   Utilidades y mensajes ................ línea 70
- *   Canal y permisos ..................... línea 230
- *   Modos de diagnóstico ................. línea 290
- *   Comando principal (execute) .......... línea 390
+ * Reglas de acceso:
+ * - La orden debe ser enviada por la propia cuenta conectada (fromMe).
+ * - Esa misma cuenta debe figurar como ADMIN u OWNER del canal.
+ * - Ante permisos desconocidos se deniega el envío.
+ *
+ * Esta versión no incluye prueba / pruebasticker / pruebaimagen.
+ * La API de Baileys no verifica de forma fiable el rol en un canal de
+ * una persona externa que escribe en un grupo; no se le otorga acceso.
  * ─────────────────────────────────────────────────────────────── */
 
 const core = require('../../src/system/soundStickerCore')
-const { downloadContentFromMessage } = require('@whiskeysockets/baileys')
 const crypto = require('node:crypto')
 
 const COOLDOWN_MS = 15000
 const lastUse = new Map()
-
-const MAX_TEST_STICKER_BYTES = 1024 * 1024
-const MAX_TEST_IMAGE_BYTES = 5 * 1024 * 1024
-
 const CHANNEL_CODE_MIN_LENGTH = 15
 const CHANNEL_CODE_MAX_LENGTH = 40
 const CHANNEL_LINK = new RegExp(
@@ -29,25 +25,14 @@ const CHANNEL_LINK = new RegExp(
 )
 
 const PROGRESS_STEPS = 4
-
 const ICON = {
     ok: '✅',
     error: '❌',
     lock: '🔒',
     info: 'ℹ️',
-    sound: '🔊',
-    text: '🧪📝',
-    sticker: '🧪🏷️',
-    image: '🧪🖼️'
+    sound: '🔊'
 }
 
-// ── Utilidades y mensajes ─────────────────────────────────────────
-
-/**
- * Ícono de "en espera" según la hora local: sol de día, luna de noche.
- * Puramente decorativo, no afecta ninguna condición del flujo.
- * @returns {string}
- */
 function waitIcon() {
     const hour = new Date().getHours()
     return hour >= 6 && hour < 19 ? '🌞' : '🌙'
@@ -327,49 +312,6 @@ function mapError(error) {
     return reason.slice(0, 300)
 }
 
-/** Texto de ayuda, en bloque de código monospace (los asteriscos quedan literales). */
-function instructions() {
-    return [
-        '```',
-        `${ICON.sound} KENNYBOT V2 · STICKER A CANAL`,
-        '━━━━━━━━━━━━━━━━━━━━━━━━━━',
-        '',
-        '*Publicar sticker con sonido*',
-        'Responde a un video con sonido o a un sticker sonoro y escribe:',
-        '.stickercanal https://whatsapp.com/channel/CODIGO',
-        '',
-        '━━━━━━━━━━━━━━━━━━━━━━━━━━',
-
-        '*Diagnosticar el envío al canal (sin sticker)*',
-        '.stickercanal https://whatsapp.com/channel/CODIGO prueba',
-        'La prueba envía únicamente un texto al canal.',
-        '',
-
-        '━━━━━━━━━━━━━━━━━━━━━━━━━━',
-        '*Diagnosticar envío de sticker normal*',
-        'Responde a un sticker y escribe:',
-        '.stickercanal https://whatsapp.com/channel/CODIGO pruebasticker',
-        'Se publicará como sticker normal, sin adjuntar audio.',
-        '',
-
-        '━━━━━━━━━━━━━━━━━━━━━━━━━━',
-        '*Diagnosticar imagen normal*',
-        'Responde a una imagen y escribe:',
-        '.stickercanal https://whatsapp.com/channel/CODIGO pruebaimagen',
-        '',
-
-        '━━━━━━━━━━━━━━━━━━━━━━━━━━',
-        'Solo se aceptan enlaces completos HTTPS de canales.',
-        'Cualquier persona puede usar este comando.',
-        'La sesión conectada debe tener permisos para publicar.',
-        'Los stickers con sonido en canales son experimentales.',
-        '',
-        
-        '» Flujo: enlace + responder video/sticker + ser admin = listo',
-        '```'
-    ].join('\n')
-}
-
 /** Responde citando el mensaje original. */
 async function reply(sock, chat, msg, text) {
     return sock.sendMessage(chat, { text }, { quoted: msg })
@@ -444,98 +386,30 @@ async function resolveChannel(sock, code) {
     }
 }
 
-// ── Modos de diagnóstico ──────────────────────────────────────────
-
-/** Descarga un sticker citado para reenviarlo tal cual, sin audio. */
-async function downloadStickerForTest(payload) {
-    if (!payload?.mediaKey || (!payload?.directPath && !payload?.url)) {
-        throw new Error('El sticker citado no tiene datos suficientes para descargarse.')
-    }
-
-    const parts = []
-    let total = 0
-    const stream = await downloadContentFromMessage(payload, 'sticker')
-
-    for await (const part of stream) {
-        const buffer = Buffer.from(part)
-        total += buffer.length
-        if (total > MAX_TEST_STICKER_BYTES) {
-            throw new Error('El sticker supera el límite de 1 MB para la prueba.')
-        }
-        parts.push(buffer)
-    }
-
-    const file = Buffer.concat(parts)
-    if (!file.length || file.toString('ascii', 0, 4) !== 'RIFF' ||
-        file.toString('ascii', 8, 12) !== 'WEBP') {
-        throw new Error('El contenido descargado no es un sticker WebP válido.')
-    }
-    return file
-}
-
-/** Descarga una imagen citada para publicarla tal cual, como prueba. */
-async function downloadImageForTest(payload) {
-    if (!payload?.mediaKey || (!payload?.directPath && !payload?.url)) {
-        throw new Error('La imagen citada no tiene datos suficientes para descargarse.')
-    }
-    const parts = []
-    let total = 0
-    const stream = await downloadContentFromMessage(payload, 'image')
-    for await (const part of stream) {
-        const buffer = Buffer.from(part)
-        total += buffer.length
-        if (total > MAX_TEST_IMAGE_BYTES) {
-            throw new Error('La imagen supera el límite de 5 MB para la prueba.')
-        }
-        parts.push(buffer)
-    }
-    const file = Buffer.concat(parts)
-    if (!file.length) throw new Error('No se pudo descargar la imagen citada.')
-    return file
-}
-
-/**
- * "Runner" compartido por las tres pruebas de diagnóstico (texto, sticker
- * normal e imagen): mismo esqueleto de estado → cooldown → intento →
- * registro → mensaje final, para no repetirlo tres veces en execute().
- */
-async function runDiagnostic(sock, chat, status, id, execId, {
-    icon,
-    startText,
-    task,
-    logTag,
-    logExtra = {},
-    successText,
-    errorIntro
-}) {
-    await updateStatus(sock, chat, status?.key, progressLine(3, `${icon} ${startText}`, waitIcon()))
-    lastUse.set(id, Date.now())
-
-    try {
-        const result = await task()
-
-        logLine(execId, logTag, 'ok')
-        console.log(`[stickercanal] ${logTag}:`, {
-            ...logExtra,
-            messageId: result?.key?.id || 'NO_DISPONIBLE'
-        })
-
-        return updateStatus(
-            sock, chat, status?.key,
-            `${progressLine(4, successText(result), ICON.ok)}\n${footer(execId)}`
-        )
-    } catch (error) {
-        lastUse.delete(id)
-        logLine(execId, `ERROR · ${logTag}`, 'error')
-        console.error(`[stickercanal] Error ${logTag}:`, error)
-        return updateStatus(
-            sock, chat, status?.key,
-            `${ICON.error} ${errorIntro}\n${mapError(error)}\n${footer(execId)}`
-        )
-    }
-}
-
 // ── Comando principal ─────────────────────────────────────────────
+
+function isOwnAccountCommand(msg) {
+    // fromMe is provided by Baileys, rather than matching guessed phone
+    // numbers or LIDs from another participant.
+    return msg?.key?.fromMe === true
+}
+
+function isAllowedChannelRole(role) {
+    return role === 'ADMIN' || role === 'OWNER'
+}
+
+function instructions() {
+    return [
+        '🔊 *KENNYBOT V2 · STICKER A CANAL*',
+        '',
+        'Responde a un video con sonido o un sticker sonoro:',
+        '.stickercanal https://whatsapp.com/channel/CODIGO',
+        '',
+        'Alias: .stcanal',
+        'Solo se admite la cuenta conectada que sea ADMIN u OWNER del canal.',
+        'No están disponibles los antiguos modos de prueba.'
+    ].join('\n')
+}
 
 async function execute({ sock, msg, from, args = [] }) {
     const chat = from || msg?.key?.remoteJid
@@ -543,33 +417,32 @@ async function execute({ sock, msg, from, args = [] }) {
 
     console.log(consoleBox(execId))
 
-    const code = channelCode(args[0])
-    const diagnostic = args.length === 2 && String(args[1]).toLowerCase() === 'prueba'
-    const stickerTest = args.length === 2 && String(args[1]).toLowerCase() === 'pruebasticker'
-    const imageTest = args.length === 2 && String(args[1]).toLowerCase() === 'pruebaimagen'
+    // Never process any audio/video or contact the channel for a third party.
+    // External admins cannot be authenticated as channel admins through
+    // newsletterMetadata(viewer_metadata), which describes the socket user.
+    if (!isOwnAccountCommand(msg)) {
+        console.warn('[stickercanal][AUTH] Rechazado: remitente externo', {
+            perfil: sock?.botProfileId || 'main',
+            grupo: String(chat || '').endsWith('@g.us')
+        })
+        return reply(
+            sock, chat, msg,
+            '🔒 Solo la propia cuenta del bot o subbot, siendo ADMIN u OWNER del canal, puede publicar. ' +
+            'No es posible verificar aquí el rol de otros integrantes del grupo.'
+        )
+    }
 
-    if (!code || (args.length !== 1 && !diagnostic && !stickerTest && !imageTest)) {
+    const code = args.length === 1 ? channelCode(args[0]) : null
+    if (!code) {
         return reply(sock, chat, msg, instructions())
     }
 
-    // El modo de diagnóstico no exige responder a un video ni a un sticker.
-    const chosen = diagnostic ? null : resolveMedia(msg)
-    if (!diagnostic && !chosen) {
-        return reply(sock, chat, msg, `${ICON.error} Responde a un video con sonido o a un sticker sonoro y escribe el comando con el enlace del canal.`)
-    }
-
-    if (imageTest && chosen?.type !== 'image') {
-        return reply(sock, chat, msg, `${ICON.error} Para pruebaimagen responde a una imagen JPG o PNG.`)
-    }
-
-    if (stickerTest && chosen?.type !== 'sticker') {
-        return reply(sock, chat, msg, `${ICON.error} Para pruebasticker responde a un sticker (normal o sonoro), no a un video.`)
-    }
-
-    if (!diagnostic && !stickerTest && !imageTest &&
-        !['video', 'sticker'].includes(chosen?.type)) {
-        return reply(sock, chat, msg,
-            `${ICON.error} Para publicar con sonido debes responder a un video con audio o a un sticker sonoro.`)
+    const chosen = resolveMedia(msg)
+    if (!chosen || !['video', 'sticker'].includes(chosen.type)) {
+        return reply(
+            sock, chat, msg,
+            '❌ Responde a un video con sonido o a un sticker sonoro y escribe .stickercanal con el enlace.'
+        )
     }
 
     const id = `${sock.botProfileId || 'main'}|${senderId(msg)}|${chat}`
@@ -579,130 +452,55 @@ async function execute({ sock, msg, from, args = [] }) {
     }
 
     if (typeof sock.newsletterMetadata !== 'function') {
-        return reply(sock, chat, msg, `${ICON.error} Esta versión de Baileys no dispone de newsletterMetadata().`)
+        return reply(sock, chat, msg, '❌ Esta versión de Baileys no permite consultar los permisos del canal.')
     }
 
-    logLine(execId, `Iniciado por ${senderId(msg)}`)
-
+    logLine(execId, 'Inicio de publicación solicitada')
     const sourceGroup = await groupDisplayName(sock, chat)
     const sourceLabel = sourceGroup || chat
     const status = await reply(sock, chat, msg, progressLine(1, 'Consultando el canal y sus permisos…', waitIcon()))
-    let channel
 
+    let channel
     try {
         channel = await resolveChannel(sock, code)
     } catch (error) {
-        logLine(execId, 'ERROR · Consulta de canal', 'error')
         console.error('[stickercanal] Consulta:', error)
-        return updateStatus(sock, chat, status?.key, `${ICON.error} ${mapError(error)}\n${footer(execId)}`)
+        return updateStatus(sock, chat, status?.key, `❌ ${mapError(error)}\n${footer(execId)}`)
     }
 
-    if (channel.role && !['ADMIN', 'OWNER'].includes(channel.role)) {
+    // Fail closed: unknown role is never equivalent to authorization.
+    if (!isAllowedChannelRole(channel.role)) {
+        console.warn('[stickercanal][AUTH] Rechazado: rol del canal', {
+            perfil: sock.botProfileId || 'main',
+            canal: channel.jid,
+            rol: channel.role || 'DESCONOCIDO'
+        })
         return updateStatus(
             sock, chat, status?.key,
-            `${roleBadge(channel.role)} La cuenta conectada figura como *${channel.role}* en este canal y no puede publicar.\n${footer(execId)}`
+            `🔒 No se puede publicar en *${channel.name}*.\n` +
+            `Solo ADMIN u OWNER. Rol de la cuenta conectada: *${channel.role || 'NO VERIFICABLE'}*.\n` +
+            footer(execId)
         )
     }
 
-    if (!channel.role) {
-        console.warn(`[stickercanal] Rol no disponible para ${channel.jid}. WhatsApp validará el permiso al publicar.`)
-    }
-
-    await updateStatus(
-        sock, chat, status?.key,
-        progressLine(2, 'Permisos confirmados', roleBadge(channel.role))
-    )
-
-    if (diagnostic) {
-        return runDiagnostic(sock, chat, status, id, execId, {
-            icon: ICON.text,
-            startText: 'Enviando un texto de diagnóstico al canal…',
-            task: () => sock.sendMessage(channel.jid, {
-                text: `${ICON.text} Prueba de publicación KennyBot V2`
-            }),
-            logTag: 'Prueba de texto solicitada',
-            logExtra: {
-                grupoOrigen: sourceLabel,
-                canal: channel.jid,
-                nombre: channel.name,
-                rol: channel.role || 'NO_DISPONIBLE'
-            },
-            successText: () =>
-                `Texto de prueba enviado para *${channel.name}*.\n` +
-                `${ICON.info} Comprueba manualmente si aparece en el canal. Que Baileys no devuelva un error no confirma la publicación.`,
-            errorIntro: 'Falló la prueba de publicación.'
-        })
-    }
-
-    if (imageTest) {
-        return runDiagnostic(sock, chat, status, id, execId, {
-            icon: ICON.image,
-            startText: 'Descargando la imagen y probando su publicación…',
-            // sendMessage, en esta versión de Baileys (conocida internamente
-            // como "rc13"), pasa el JID del destino directamente a
-            // generateWAMessageContent/prepareWAMessageMedia, así que no hace
-            // falta construir el mensaje a mano aquí.
-            task: async () => {
-                const buffer = await downloadImageForTest(chosen.data)
-                return sock.sendMessage(channel.jid, {
-                    image: buffer,
-                    mimetype: chosen.data.mimetype || 'image/jpeg',
-                    caption: `${ICON.image} Prueba multimedia KennyBot V2`
-                })
-            },
-            logTag: 'Prueba de imagen solicitada',
-            logExtra: {
-                grupoOrigen: sourceLabel,
-                canal: channel.jid
-            },
-            successText: () =>
-                'Envío de imagen solicitado. Comprueba si aparece en el canal. ' +
-                'Un ID de mensaje no confirma que WhatsApp la haya publicado.',
-            errorIntro: 'Falló la prueba de imagen.'
-        })
-    }
-
-    if (stickerTest) {
-        return runDiagnostic(sock, chat, status, id, execId, {
-            icon: ICON.sticker,
-            startText: 'Descargando el sticker y probando el envío sin audio…',
-            // Se genera un nuevo mensaje multimedia normal; no se usa
-            // relayExistingSoundSticker ni el audio adjunto al sticker citado.
-            task: async () => {
-                const stickerBuffer = await downloadStickerForTest(chosen.data)
-                return sock.sendMessage(channel.jid, { sticker: stickerBuffer })
-            },
-            logTag: 'Prueba de sticker normal solicitada',
-            logExtra: {
-                grupoOrigen: sourceLabel,
-                canal: channel.jid,
-                nombre: channel.name,
-                rol: channel.role || 'NO_DISPONIBLE'
-            },
-            successText: () =>
-                `Envío de sticker normal solicitado para *${channel.name}*.`,
-            errorIntro: 'Falló la prueba del sticker normal.'
-        })
-    }
-
+    await updateStatus(sock, chat, status?.key, progressLine(2, 'Permisos ADMIN/OWNER verificados', '🟢'))
     await updateStatus(sock, chat, status?.key, progressLine(3, 'Generando y publicando el sticker…', waitIcon()))
     lastUse.set(id, Date.now())
 
     try {
-        let stats = null
-
+        let stats
         if (chosen.type === 'video') {
             if (typeof core.makeAndSend !== 'function') {
                 throw new Error('soundStickerCore no exporta makeAndSend().')
             }
             stats = await core.makeAndSend(sock, channel.jid, chosen, null, msg, {
-                soundMode: 'original', fit: 'cuadrado'
+                soundMode: 'original',
+                fit: 'cuadrado'
             })
         } else {
             if (typeof core.relayExistingSoundSticker !== 'function') {
                 throw new Error('soundStickerCore no exporta relayExistingSoundSticker().')
             }
-
             if (typeof core.inspectStickerAudio === 'function') {
                 const audioState = await core.inspectStickerAudio(chosen.data)
                 console.log('[stickercanal][AUDIO-DIAG] Referencias del sticker citado:', {
@@ -710,33 +508,31 @@ async function execute({ sock, msg, from, args = [] }) {
                     ...audioState
                 })
             }
-
             stats = await core.relayExistingSoundSticker(sock, channel.jid, chosen.data)
         }
 
-        logLine(execId, `Publicado en ${channel.name} (${channel.jid})`, 'ok')
-        console.log(`[stickercanal] Solicitado desde ${sourceLabel} | destino ${channel.name} (${channel.jid}) | remitente ${senderId(msg)}`)
-
-        const resumen = [
+        logLine(execId, `Envío solicitado a ${channel.name}`, 'ok')
+        console.log(`[stickercanal] Origen ${sourceLabel} | destino ${channel.name} (${channel.jid})`)
+        const summary = [
             '',
             '📋 Resumen',
             `• Canal: ${channel.name}`,
-            `• Rol: ${roleBadge(channel.role)} ${channel.role || 'NO_DISPONIBLE'}`,
+            `• Rol: 🟢 ${channel.role}`,
             `• ID: \`${execId}\``
         ].join('\n')
-
         return updateStatus(
             sock, chat, status?.key,
             `${progressLine(4, `Envío solicitado al canal *${channel.name}*`, ICON.ok)}` +
-            `${statChip(stats)}` +
-            `${resumen}\n` +
-            `${footer(execId)}`
+            `${statChip(stats)}${summary}\n${footer(execId)}`
         )
     } catch (error) {
         lastUse.delete(id)
         logLine(execId, 'ERROR · Publicación', 'error')
         console.error('[stickercanal] Error de envío:', error)
-        return updateStatus(sock, chat, status?.key, `${ICON.error} No se pudo publicar el sticker.\n${mapError(error)}\n${footer(execId)}`)
+        return updateStatus(
+            sock, chat, status?.key,
+            `${ICON.error} No se pudo publicar el sticker.\n${mapError(error)}\n${footer(execId)}`
+        )
     }
 }
 
@@ -744,6 +540,6 @@ module.exports = {
     name: 'stickercanal',
     aliases: ['stcanal'],
     category: 'general',
-    description: 'Comando público para publicar stickers sonoros en canales por enlace',
+    description: 'Publicar stickers sonoros solo desde cuenta administradora del canal',
     execute
 }
