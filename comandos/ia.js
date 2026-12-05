@@ -1,417 +1,122 @@
-const axios =
-    require('axios')
+const axios = require('axios')
 
-const logger =
-    require('../src/utils/logger')
+// Este archivo conserva la ruta relativa que utiliza tu comando actual.
+// Si se coloca en otra carpeta, adapta estas dos importaciones.
+const logger = require('../src/utils/logger')
+const ui = require('../src/utils/ui')
 
-const ui =
-    require('../src/utils/ui')
+const MAX_QUESTION = 500
+const MAX_RESPONSE = 3500
+const API_URL = process.env.KENNY_AI_API_URL || 'https://api.siputzx.my.id/api/ai/glm47flash'
 
+const http = axios.create({ timeout: 30000 })
 
-const MAX_QUESTION =
-    500
-
-const MAX_RESPONSE =
-    3500
-
-const API_URL =
-    'https://api.siputzx.my.id/api/ai/gpt3'
-
-
-function normalizeText(
-    text
-) {
-
-    return String(
-        text || ''
-    )
-        .replace(
-            /\s+/g,
-            ' '
-        )
-        .trim()
-
+function normalizeText(value) {
+    return String(value || '').replace(/\s+/g, ' ').trim()
 }
 
+function extractAnswer(data) {
+    if (typeof data === 'string') return data.trim() || null
+    if (!data || typeof data !== 'object') return null
 
-function extractAnswer(
-    data
-) {
+    // Diferentes proveedores pueden envolver la respuesta en estructuras distintas.
+    const queue = [data]
+    const seen = new Set()
+    const keys = ['result', 'response', 'answer', 'text', 'content', 'message', 'data', 'output']
 
-    if (!data) {
+    while (queue.length > 0) {
+        const item = queue.shift()
+        if (typeof item === 'string' && item.trim()) return item.trim()
+        if (!item || typeof item !== 'object' || seen.has(item)) continue
+        seen.add(item)
 
-        return null
-
-    }
-
-
-    const candidates = [
-
-        data.data,
-
-        data.result,
-
-        data.response,
-
-        data.answer,
-
-        data.message
-
-    ]
-
-
-    for (
-        const value of candidates
-    ) {
-
-        if (
-            typeof value === 'string' &&
-            value.trim()
-        ) {
-
-            return value.trim()
-
+        if (Array.isArray(item)) {
+            queue.push(...item)
+            continue
         }
 
-
-        if (
-            value &&
-            typeof value === 'object'
-        ) {
-
-            const nested = [
-
-                value.result,
-
-                value.response,
-
-                value.answer,
-
-                value.message,
-
-                value.text
-
-            ]
-
-
-            for (
-                const nestedValue of nested
-            ) {
-
-                if (
-                    typeof nestedValue === 'string' &&
-                    nestedValue.trim()
-                ) {
-
-                    return nestedValue.trim()
-
-                }
-
-            }
-
+        for (const key of keys) {
+            if (item[key] != null) queue.push(item[key])
         }
-
     }
-
 
     return null
-
 }
 
+function apiErrorMessage(error) {
+    const code = error.response?.status
+    if (code === 400) return 'La API rechazó la pregunta enviada.'
+    if (code === 401 || code === 403) return 'La API rechazó el acceso a este servicio.'
+    if (code === 404) return 'El endpoint de IA no está disponible. Revisa KENNY_AI_API_URL.'
+    if (code === 429) return 'La API recibió demasiadas solicitudes. Intenta más tarde.'
+    if (code >= 500) return 'El servidor de IA tiene problemas temporales.'
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+        return 'La IA tardó demasiado en responder.'
+    }
+    return 'La IA no respondió. Intenta nuevamente en unos momentos.'
+}
+
+async function send(sock, from, text) {
+    const sendMessage = typeof sock.safeSendMessage === 'function'
+        ? sock.safeSendMessage.bind(sock)
+        : sock.sendMessage.bind(sock)
+    return sendMessage(from, { text })
+}
 
 module.exports = {
-
-    name:
-        'ia',
-
-    aliases: [
-        'ai',
-        'gpt',
-        'chatgpt'
-    ],
-
-    description:
-        'Pregúntale algo a la IA',
-
-    category:
-        'general',
-async execute({
-
-        sock,
-        from,
-        args = []
-
-    }) {
-
-        try {
-
-            /* ─────────────────────────────
-               PREGUNTA
-            ───────────────────────────── */
-
-            const question =
-                normalizeText(
-
-                    args.join(
-                        ' '
-                    )
-
-                )
-
-
-            if (!question) {
-
-                return await sock.safeSendMessage(
-
-                    from,
-
-                    {
-
-                        text:
-                            ui.warn(
-
-                                'PREGUNTA REQUERIDA',
-
-                                [
-                                    'Debes escribir una pregunta.',
-                                    '',
-                                    'Uso:',
-                                    '/ia ¿Cuál es la capital de Japón?'
-                                ].join('\n')
-
-                            )
-
-                    }
-
-                )
-
-            }
-
-
-            if (
-                question.length >
-                MAX_QUESTION
-            ) {
-
-                return await sock.safeSendMessage(
-
-                    from,
-
-                    {
-
-                        text:
-                            ui.error(
-
-                                'PREGUNTA MUY LARGA',
-
-                                `Máximo ${MAX_QUESTION} caracteres.`
-
-                            )
-
-                    }
-
-                )
-
-            }
-
-
-            /* ─────────────────────────────
-               ESTADO
-            ───────────────────────────── */
-
-            await sock.safeSendMessage(
-
-                from,
-
-                {
-
-                    text:
-                        ui.info(
-
-                            'IA',
-
-                            [
-                                [
-                                    'Estado',
-                                    'Pensando...'
-                                ]
-                            ]
-
-                        )
-
-                }
-
-            )
-
-
-            /* ─────────────────────────────
-               CONSULTA API
-            ───────────────────────────── */
-
-            const response =
-                await axios.get(
-
-                    API_URL,
-
-                    {
-
-                        params: {
-
-                            prompt:
-                                question
-
-                        },
-
-                        timeout:
-                            30000,
-
-                        validateStatus:
-                            status =>
-                                status >= 200 &&
-                                status < 300
-
-                    }
-
-                )
-
-
-            /* ─────────────────────────────
-               RESPUESTA
-            ───────────────────────────── */
-
-            let answer =
-                extractAnswer(
-                    response.data
-                )
-
-
-            if (!answer) {
-
-                throw new Error(
-                    'La API respondió sin contenido válido'
-                )
-
-            }
-
-
-            if (
-                answer.length >
-                MAX_RESPONSE
-            ) {
-
-                answer =
-
-                    answer.slice(
-                        0,
-                        MAX_RESPONSE
-                    )
-
-                    +
-
-                    '\n\n...'
-
-            }
-
-
-            /* ─────────────────────────────
-               LOG
-            ───────────────────────────── */
-
-            logger.event(
-
-                `IA usada | pregunta=${question.length} chars | respuesta=${answer.length} chars`
-
-            )
-
-
-            /* ─────────────────────────────
-               ENVIAR
-            ───────────────────────────── */
-
-            return await sock.safeSendMessage(
-
-                from,
-
-                {
-
-                    text:
-                        ui.success(
-
-                            'RESPUESTA IA',
-
-                            [
-                                [
-                                    'Respuesta',
-                                    answer
-                                ]
-                            ]
-
-                        )
-
-                }
-
-            )
-
-
-        } catch (err) {
-
-            logger.error(
-
-                `Error ia: ${err.stack || err.message}`
-
-            )
-
-
-            let errorMessage =
-                'La IA no respondió.\nIntenta nuevamente en unos momentos.'
-
-
-            if (
-                err.code ===
-                'ECONNABORTED'
-            ) {
-
-                errorMessage =
-                    'La IA tardó demasiado en responder.\nIntenta nuevamente.'
-
-            }
-
-
-            if (
-                err.response?.status
-            ) {
-
-                errorMessage =
-                    `La API de IA respondió con error ${err.response.status}.`
-
-            }
-
-
-            try {
-
-                return await sock.safeSendMessage(
-
-                    from,
-
-                    {
-
-                        text:
-                            ui.error(
-
-                                'ERROR IA',
-
-                                errorMessage
-
-                            )
-
-                    }
-
-                )
-
-            } catch {}
-
+    name: 'ia',
+    aliases: ['ai', 'gpt', 'chatgpt'],
+    description: 'Pregúntale algo a la IA',
+    category: 'general',
+
+    async execute({ sock, from, args = [] }) {
+        const question = normalizeText(args.join(' '))
+
+        if (!question) {
+            return send(sock, from, ui.warn(
+                'PREGUNTA REQUERIDA',
+                'Debes escribir una pregunta.\n\nUso: .ia ¿Cuál es la capital de Japón?'
+            ))
         }
 
-    }
+        if (question.length > MAX_QUESTION) {
+            return send(sock, from, ui.error(
+                'PREGUNTA MUY LARGA',
+                `Máximo ${MAX_QUESTION} caracteres.`
+            ))
+        }
 
+        try {
+            // Evita que un fallo al enviar el mensaje de progreso impida consultar la IA.
+            await send(sock, from, ui.info('IA', [['Estado', 'Pensando...']]))
+                .catch(() => null)
+
+            const response = await http.get(API_URL, {
+                params: { prompt: question },
+                headers: { Accept: 'application/json' }
+            })
+
+            const body = response.data
+            if (body?.success === false || body?.status === 'error') {
+                throw new Error('La API reportó un error en la respuesta')
+            }
+
+            let answer = extractAnswer(body)
+            if (!answer) throw new Error('La API respondió sin contenido de texto reconocible')
+
+            if (answer.length > MAX_RESPONSE) {
+                answer = `${answer.slice(0, MAX_RESPONSE)}\n\n...`
+            }
+
+            logger.event(`IA usada | pregunta=${question.length} chars | respuesta=${answer.length} chars`)
+            return await send(sock, from, ui.success(
+                'RESPUESTA IA',
+                [['Respuesta', answer]]
+            ))
+        } catch (error) {
+            logger.error(`Error ia: ${error.stack || error.message}`)
+            return send(sock, from, ui.error('ERROR IA', apiErrorMessage(error)))
+                .catch(() => null)
+        }
+    }
 }
