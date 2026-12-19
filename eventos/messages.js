@@ -729,13 +729,7 @@ module.exports =
                 )
                     ?.trim()
 
-            if (
-                !text
-            ) {
-
-                return
-
-            }
+            
 
             const matchedPrefix =
                 getMatchedPrefix(
@@ -850,6 +844,10 @@ module.exports =
 
                 return
 
+            }
+
+            if (!text) {
+                return
             }
 
             logger.event(
